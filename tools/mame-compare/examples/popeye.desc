@@ -1,0 +1,33 @@
+# popeye.desc -- Popeye (MAME's popeye), with the state that isn't in a
+# memory share: the background's RAM and scroll and the palette bank are the
+# driver's save-state items, the pens come from the palette device, and the
+# background's writes are logged and rebuilt as well. popeye-proof.sh checks
+# the rebuilt writes against the item, frame by frame.
+system popeye
+magic PPFR
+frames 3600
+pixevery 60
+
+share "low RAM" :ramlow 0x0000 0x03ff
+share "DMA source" :dmasource 0x0000 0x027f
+share "high RAM" :ramhigh 0x0000 0x017f
+share "video RAM" :videoram 0x0000 0x03ff
+share "colour RAM" :colorram 0x0000 0x03ff
+regs "main CPU registers" :maincpu PC:2 SP:2 AF:2 BC:2 DE:2 HL:2 IX:2 IY:2 I:1
+
+# the driver's own (popeye_v.cpp saves them with save_item)
+item "background RAM" : m_background_ram 0 4095
+item "background scroll" : m_background_scroll 0 2
+item "palette bank" : m_palette_bank 0 0
+item "field" : m_field 0 0 4
+# the pens the screen is drawn with (manager.machine.palettes)
+palette "pens" :palette 0 79
+
+# the background's writes: a nibble each, $C000-$CFFF the low ones and
+# $D000-$DFFF the high ones of the same 4,096 bytes
+tap bg :maincpu program 0xc000 0xdfff
+rebuilt "background writes" bg 0xc000 0xdfff
+
+input coin :SYSTEM 0x80
+input start :SYSTEM 0x04 0x08
+input p1 :P1 0x01 0x02 0x04 0x08 0x10

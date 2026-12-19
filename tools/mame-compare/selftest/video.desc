@@ -1,0 +1,9 @@
+# video.desc -- selftest.sh adds these lines to selftest.desc for the video
+# parts: the driver's save-state items, the palette, and an image rebuilt
+# from the background's writes (fake_mame.lua's board, and model.c -video)
+item "scroll" : m_scroll 0 2
+item "words" : 0/m_words 1 3 2
+palette "pens" :palette 0 7
+palette "indirect colours" :palette 0 3 indirect
+tap bg :maincpu program 0xc000 0xc03f
+rebuilt "background" bg 0xc000 0xc03f 0x55

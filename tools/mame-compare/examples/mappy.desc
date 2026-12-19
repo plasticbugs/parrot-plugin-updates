@@ -1,0 +1,24 @@
+# mappy.desc -- Mappy (MAME's mappy), the record the Mappy plugin's
+# test/mp/mpdump.lua and mp_host write ('MPFR'), so its mp_host's dumps
+# compare with this one's. examples/mappy-proof.sh runs both.
+system mappy
+magic MPFR
+frames 3600
+pixevery 60
+
+range "video RAM" :maincpu program 0x0000 0x0fff
+range "work RAM" :maincpu program 0x1000 0x27ff
+range "15XX" :maincpu program 0x4000 0x43ff        # the sound chip's registers and the shared RAM
+range "58XXs" :maincpu program 0x4800 0x481f       # the I/O chips, as read
+regs "main CPU registers" :maincpu PC:2 S:2 U:2 X:2 Y:2 D:2 DP:1 CC:1
+regs "sub CPU registers" :sub PC:2 S:2 U:2 X:2 Y:2 D:2 DP:1 CC:1
+
+# the script's names: coins (01 coin 1), p1 (02 right, 08 left),
+# buttons (01 the button, 04 start 1, 08 start 2)
+input coins :COINS 0x01
+input p1 :P1 0x02 0x08
+input buttons :BUTTONS 0x01 0x04 0x08
+
+# the 15XX's sound registers, written by either CPU
+tap snd_main :maincpu program 0x4000 0x403f
+tap snd_sub :sub program 0x0000 0x003f

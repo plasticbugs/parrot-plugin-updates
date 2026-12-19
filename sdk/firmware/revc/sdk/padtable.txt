@@ -1,0 +1,115 @@
+# padtable.txt -- the USB game pads the cart's firmware knows as data
+# (sdk/cvpadtab.h). The menu has this list built in, and hands it to every
+# plugin it starts, which reads a pad here before its own drivers. A pad
+# added here needs a firmware update, not a rebuild of every plugin.
+#
+#   python3 mkpadtable.py padtable.txt --bin padtable.bin    the binary
+#   python3 mkpadtable.py padtable.txt --c padtable.h        ...as C (the menu's build does this)
+#   python3 mkpadtable.py --dump padtable.bin                and back to this form
+#
+# One thing a line; # starts a comment. Numbers are decimal or 0x hex; the
+# bytes of a send, of lights and after = in a pair are hex, two digits.
+#
+#   table <revision>                         first: the list's revision (Pad Test shows it)
+#   pad <NAME>                               an entry, to its end (16 characters, upper case)
+#     match <VID>:<PID> [bcd <lo>-<hi>] [itf <n>]
+#                                            VID:PID in hex; bcdDevice range in hex;
+#                                            itf: the HID interface its reports come on
+#     commands itf <n>                       its vendor interface (vout, vin)
+#     timing reply <ms> quiet <ms> starts <n>
+#                                            a reply's limit; started, the longest
+#                                            without a report (0: no limit); starts
+#                                            before it's given up on
+#     live                                   read at rest from the moment it's mounted
+#     need <n>                               the interpreter version it needs (made
+#                                            from what it uses, when left out)
+#   the start, in order:
+#     lights <8 bytes>                       what P stands for in a send: players 1-8
+#     send <vout|hidout|feature|ctrl> <bytes, P for the light>
+#                                            hidout and feature: the report ID first (00:
+#                                            none); ctrl: the 8 setup bytes first. hidout
+#                                            goes on the HID interface's interrupt OUT
+#                                            endpoint; for a pad without one, send the
+#                                            report as ctrl 21 09 <id> 02 <itf> 00 <len> 00
+#     wait <vin|hid|ctrl> [min <n>] [<offset>=<byte> ...]
+#                                            the reply that has these bytes (ctrl: the
+#                                            request done; an IN request's data the reply)
+#     delay <ms>
+#     cal <left|right> nsw12 at <offset> [centre <lo>-<hi>] [span <lo>-<hi>] [required]
+#         [if <offset>=<byte> ...]           after its wait: the stick's centre and spans
+#                                            from the reply (Nintendo's 9 bytes); required:
+#                                            without them the stick isn't calibrated
+#   the report:
+#     report <id|any> min <n>                the report that is the pad's state
+#     buttons <offset>: <bit 0> ... <bit 7>  up down left right south east west north l r
+#                                            zl zr minus plus home capture lstick rstick,
+#                                            x0-x7 (extra), - none; !name: pressed when 0
+#     hat <offset> [shift <n>] [first <n>]   a d-pad as a hat: first is up
+#     stick <lx|ly|rx|ry> at <offset> [shift <n>] bits <n> [signed] [invert] [be]
+#         centre <n> span <n> [dead <n>]     read: (value - centre) * 2047 / span, then
+#                                            inverted if asked; within dead * 8 of 0
+#                                            it reads 0 (the cart's scale is +-2047)
+#   end
+#
+# A card file (/PLUGINS/PADS.TXT, not read yet) would use the same lines,
+# its entries before these: the first entry that fits a pad is the one.
+
+table 1
+
+# The Switch 2 Pro Controller with a cable. Started on its vendor interface
+# (bulk OUT 02 and IN 82): each command waits for its reply, which starts
+# with the command's first byte and its fourth. The sequence is SDL's
+# (src/joystick/hidapi/SDL_hidapi_switch2.c, zlib licence, Valve for SDL).
+# Then report 09 every 4 ms on its HID interface (PROTOCOL.md of the
+# switch2 captures; sdk/sw2pro.c is the same driver in C).
+pad SWITCH 2 PRO
+    match 057E:2069 itf 0
+    commands itf 1
+    timing reply 500 quiet 1000 starts 3
+    # the sticks' calibration from the pad's flash: the factory's, then the user's (B2 A1 first)
+    send vout 02 91 00 01 00 08 00 00 00 00 00 00 80 30 01 00
+    wait vin min 8 0=02 3=01 12=80 13=30 14=01 15=00
+    cal left nsw12 at 0x38 required
+    send vout 02 91 00 01 00 08 00 00 00 00 00 00 C0 30 01 00
+    wait vin min 8 0=02 3=01 12=C0 13=30 14=01 15=00
+    cal right nsw12 at 0x38 required
+    send vout 02 91 00 01 00 08 00 00 00 00 00 00 40 C0 1F 00
+    wait vin min 8 0=02 3=01 12=40 13=C0 14=1F 15=00
+    cal left nsw12 at 0x12 if 0x10=B2 0x11=A1
+    send vout 02 91 00 01 00 08 00 00 00 00 00 00 80 C0 1F 00
+    wait vin min 8 0=02 3=01 12=80 13=C0 14=1F 15=00
+    cal right nsw12 at 0x12 if 0x10=B2 0x11=A1
+    # the start
+    send vout 07 91 00 01 00 00 00 00
+    wait vin min 8 0=07 3=01
+    send vout 0C 91 00 02 00 04 00 00 27 00 00 00         # the feature mask (its reply takes ~100 ms)
+    wait vin min 8 0=0C 3=02
+    send vout 11 91 00 01 00 00 00 00
+    wait vin min 8 0=11 3=01
+    send vout 0A 91 00 08 00 14 00 00 01 FF FF FF FF FF FF FF FF 35 00 46 00 00 00 00 00 00 00 00
+    wait vin min 8 0=0A 3=08
+    send vout 0C 91 00 04 00 04 00 00 27 00 00 00         # the features on
+    wait vin min 8 0=0C 3=04
+    send vout 01 91 00 0C 00 00 00 00
+    wait vin min 8 0=01 3=0C
+    send vout 01 91 00 01 00 00 00 00                     # rumble on
+    wait vin min 8 0=01 3=01
+    send vout 08 91 00 02 00 04 00 00 01 00 00 00         # the grip buttons
+    wait vin min 8 0=08 3=02
+    send vout 03 91 00 0A 00 04 00 00 09 00 00 00         # report format 09
+    wait vin min 8 0=03 3=0A
+    send vout 03 91 00 0D 00 08 00 00 01 00 FF FF FF FF FF FF   # reports start
+    wait vin min 8 0=03 3=0D
+    lights 01 03 07 0F 09 05 0D 06                        # SDL's player patterns
+    send vout 09 91 00 07 00 08 00 00 P 00 00 00 00 00 00 00
+    wait vin min 8 0=09 3=07
+    # report 09
+    report 09 min 12
+    buttons 3: south east west north r zr plus rstick     # B A Y X R ZR + RS
+    buttons 4: down right left up l zl minus lstick
+    buttons 5: home capture x2 x1 x0 - - -                # GR GL C: cvpad_info's extra (sw2pro.h)
+    stick lx at 6 bits 12 centre 2048 span 1536
+    stick ly at 7 shift 4 bits 12 centre 2048 span 1536   # y up already
+    stick rx at 9 bits 12 centre 2048 span 1536
+    stick ry at 10 shift 4 bits 12 centre 2048 span 1536
+end

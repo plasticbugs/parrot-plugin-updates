@@ -1,0 +1,102 @@
+commit df29ab186b00f50550e752f8ad1578646995f3cc
+date   2026-12-19T07:19:49-08:00
+about  cvnet.h: cvnet_get_file's FULL on FAT past 256 clusters
+copied 2026-12-19T15:20:00Z by hand from the commit (the files below)
+
+df29ab1 is the cart's branch net: 50e3f90 (firmware 1.20, main) and two
+commits, NET (c4a2c68) and a note in cvnet.h (df29ab1). NET is
+cvcart_features(... NET [CARD]) for Wi-Fi through a Parrot Wi-Fi adapter
+on the hub (cvnet.c/.h, cvnet_pvt.h, cvusb_net.c, the CDC
+host in cvusb_tusb/tusb_config.h, cvusb.c/.h, cvplugin.cmake, README.md,
+test/cvnet_test.c and test/stub/pico/time.h, test/run.sh). Plugins without
+NET build the same to the byte. No other file under these paths changed
+between 016684f and 50e3f90. The kit's own parts below were put back by a
+three-way merge with 016684f as the base; the README's cost table has the
+kit's -Os figures, NET measured in the kit.
+
+016684f is the cart's branch padslim, dd1569b (firmware 1.18) and one
+commit: a plugin's pads without sw2pro.c (CVPAD_S2 0: the Switch 2 Pro
+through the firmware's pad table, so firmware 1.17 or later for it), ONE_PAD
+(cvcart_features(... PADS ONE_PAD), cvpad_use(... ONE_PAD): one pad slot)
+and room for five Xbox interfaces, not six, by cvplugin.cmake's
+cvpad_switches(); cvpad_use(... ALL_DRIVERS) for the pads as the firmware
+has them. The firmware itself builds the same to the byte.
+
+dd1569b is the cart's main with firmware 1.18. Since the last copy (4070e7f)
+it brought: the pad table (cvpadtab.c/.h, padtable.txt, mkpadtable.py; the
+launch block's cvt_t at 0x3F8, api 2), the Switch 2 Pro Controller
+(sw2pro.c/.h) and the Switch pads' player lights (swpro.c), the Light
+setting (cvlaunch.h's CVL_F_LIGHT_OFF and cvl_light_off(), and the LED kept
+dark at the start of cvkernel.c and cvframes.c), cvpad.c on the pico-sdk's
+TinyUSB 0.18 again (XFER_ABORTED), files in more than 1,024 pieces
+(fsro.c/.h), CVL_BACK_PIN and CVL_BACK_LIST, and the SDK's tests for the pad
+table (test/run.sh, test/cvpadtab_test.c). These were the kit's own before
+and are on the cart's main now: Xbox pads (xinput.c/.h, cvpad_xi.h) and
+TinyUSB's EPX polling, NEEDS (cvneed.c), USES dips in mkcvp.py, the quiet
+layout of both kernels, the controllers' way back (cvhome.h),
+CVL_BACK_GROUP, and cvsd.h's comment.
+
+To update, run tools/update-sdk.sh and then put these back. A three-way
+merge, with the last copy's commit as the base, keeps them.
+
+also, from elsewhere:
+  firmware/revc/sdk/cvscale.c, cvscale.h, test/cvscale_test.c
+      the 3/4 scaler, from the Pac-Man branch at 88872e0 (4a17e6e and
+      88872e0; Donkey Kong d180697 has the same files), not on the cart's
+      main
+  firmware/revc/sdk/README.md
+      dd1569b's, with the rows and notes for the kit's own parts below
+      (cvscale, cvclock, CONTROLLER2, the exit functions' time, the USB
+      code at -Os and its cost table, measured again for 1.18)
+  firmware/revc/sdk/cvedit.c
+      the kit's own: dd1569b's with GCC's Linux truncation warnings fixed
+      (kit commits 43d0bf4, 1d38641)
+  firmware/revc/midihello/font8.h
+      the kit's own: dd1569b's with '_' drawn (it was a second '?'), for
+      MAME's ROM names
+  firmware/revc/sdk/swzip.c, swzip.h
+      the kit's own (a6d2802): a small zip reader for an arcade game's ROMs
+  gbcv/kernel/gbkernel.asm, firmware/revc/sdk/cvframes.c/.h, cvfserve.S,
+  cvplugin.cmake, README.md and test/cvframes_sim.py
+      the kit's own (97b3228): controller 2 for frame plugins
+      (cvframes_controller2(), parrotcart_frames(... CONTROLLER2),
+      cvf_input2()), the kernel assembled with -DCONTROLLER2
+  firmware/revc/sdk/cvkernel.c/.h, cvframes.c/.h and README.md
+      the kit's own: cvk_on_exit() for the screen kernel, and both exit
+      functions bounded by the watchdog (CVK_EXIT_MS, CVF_EXIT_MS), with
+      the task functions doing nothing while one runs. Not in the cart's
+      repository yet: put it there before the next tools/update-sdk.sh
+  firmware/revc/sdk/cvclock.c, cvclock.h, CLOCK.md, test/clock.sh,
+  test/busloop/, test/cvkernel_sim.py, and in cvfserve.S, cvframes.c,
+  cvkernel.c, cvpsram.c, cvxip.c/.h, cvplugin.cmake, README.md,
+  test/cvframes_sim.py and sdplayer/test/cvserve_sim.py
+      CLOCK 200 (cvcart_plugin): the clock set before main() and the bus
+      loops timed for it, from the cart's clock200 branch (78e802f), not on
+      the cart's main. test/cvkernel_sim.py (the screen kernel's bus model)
+      came with the quiet screen kernel and is only in the kit
+  firmware/revc/sdk/cvplugin.cmake
+      the kit's own: cvusb_small() and CVUSB_OPTIMIZE (-Os by default),
+      TinyUSB's sources and the SDK's USB files built for size, from
+      cvpad_use() and cvcart_features(); CVPAD_SOURCES, the one list of
+      the pad files (cvpad.c, swpro.c, cvpadtab.c, hidpad.c, xinput.c;
+      sw2pro.c only with ALL_DRIVERS) that both use and a plugin can
+      name; and the dips line in
+      the USES comment. Not in the cart's repository yet: put it there
+      before the next tools/update-sdk.sh
+  firmware/revc/sdk/cvplayers.h, cvinput.h, README.md and
+  test/cvusb_test.c
+      the kit's own: which player each USB pad is (Select and R, Select
+      and L), and in.pad, the pad cvinput.h takes for player 1. Not in the
+      cart's repository yet: put it there before the next
+      tools/update-sdk.sh
+  firmware/revc/sdk/reserve.ld, cvplugin.cmake and README.md
+      the kit's own: ROOM, the RAM a plugin takes when it starts, checked
+      at the link. Not in the cart's repository yet
+  firmware/revc/sdk/cvmidiq.c, cvmidiq.h, test/cvmidiq_test.c,
+  test/run.sh, and in cvusb.c/.h, cvusb_midid.c, cvusb_pvt.h,
+  cvplugin.cmake and README.md
+      the kit's own: MIDI_TIMED (cvcart_features), MIDI on time with
+      cvusb_midi_send_at() and cvusb_midi_lead(), from the SCUMM plugin's
+      midiq.c (0.2.21, branch midi-steady). Without MIDI_TIMED, plugins and
+      the firmware build the same to the byte. Not in the cart's
+      repository yet

@@ -1,0 +1,18 @@
+# selftest.desc -- the made-up board selftest.sh dumps twice: through dump.lua
+# in a fake MAME (fake_mame.lua) and through mame_compare.h (model.c).
+system fakeboard
+magic STFR
+frames 12
+pixevery 4
+fps 60
+
+range "work RAM" :maincpu program 0x0000 0x00ff
+range "I/O" :maincpu program 0x8000 0x800f
+range "sound RAM" :audiocpu program 0x0000 0x003f   # (this space has no read_range: read_u8)
+range "sound regs" :audiocpu program 0x4000 0x4003  # (the tap's: tapcheck.py)
+share "palette" :palette 0 15
+regs "main CPU registers" :maincpu PC:2 A:1 CC:1
+regs "sound CPU registers" :audiocpu PC:2 SP:2
+
+input in0 :IN0 0x01 0x02
+tap sound :audiocpu program 0x4000 0x4003

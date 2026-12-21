@@ -40,6 +40,8 @@ static const char USAGE[] =
     "                       \"Cafe Free::-70\", Neighbour:secret99:-82\n"
     "  --join-ms N          how long a join takes (default 1500)\n"
     "  --creds FILE         where the saved network is kept (default: memory)\n"
+    "  --online SSID        start with SSID (a --network) saved, and join it at\n"
+    "                       once: online a moment after each plug-in\n"
     "  --map FROM=TO        fetch URLs that start with FROM from TO instead\n"
     "  --allow HOST         a host it may connect to (127.0.0.1 and localhost\n"
     "                       always may; nothing else unless allowed)\n"
@@ -47,13 +49,25 @@ static const char USAGE[] =
     "  --cut-after N        drop the client (once) when N body bytes have gone\n"
     "                       into DATA frames; what is still buffered is lost,\n"
     "                       as with a pulled cable\n"
-    "  --rate BPS           at most this many bytes a second from servers\n"
+    "  --rate BPS           at most this many bytes a second from servers (TCP,\n"
+    "                       and UDP: TNFS and the FujiNet units)\n"
+    "  --latency-ms N       each UDP datagram from a server waits N ms more\n"
+    "  --loss-pct N         each UDP datagram, in or out, is lost N times in 100\n"
+    "                       (the same ones every run)\n"
+    "  --power-save-ms N    while the radio's power save is on (the default),\n"
+    "                       each UDP datagram in waits up to N ms more, as the\n"
+    "                       Pico's radio dozes between beacons. POWER_SAVE off\n"
+    "                       (0.2.2) ends the wait\n"
     "  --log FILE           a line per frame, connect, redirect and result\n"
     "  --setup-port N       setup mode's web page on 127.0.0.1:N (the phone's\n"
     "                       side; the first visit counts as a phone joining)\n"
     "  --no-radio           a Pico 2 with no Wi-Fi chip\n"
     "  --fw-version X       HELLO says this version (default " PW_FW_VERSION ")\n"
     "  --protocol1          answer as Parrot Wi-Fi 0.1.0 did: protocol 1 only\n"
+    "  --act-as VERSION     answer as an older firmware did: 0.1.0 (protocol 1\n"
+    "                       only), 0.2.0 (setup and BOOTSEL, no FujiNet or TNFS),\n"
+    "                       0.2.1 (and FujiNet and TNFS, without 0.2.2's TNFS\n"
+    "                       folders, Wi-Fi details and power save), 0.2.2\n"
     "  --bootsel-log FILE   BOOTSEL appends a line here, then the session ends\n"
     "                       (the adapter left for its USB bootloader)\n";
 
@@ -79,6 +93,8 @@ static int g_cut_done;
 static uint64_t g_rate;
 static FILE *g_log;
 static uint32_t g_join_ms = 1500;
+static int g_online = -1;               /* --online: that network's place in g_nets */
+static uint32_t g_latency_ms, g_ps_ms, g_loss_pct;
 static int g_setup_port;
 static int g_no_radio;
 static const char *g_bootsel_log;
@@ -240,7 +256,7 @@ int plat_usb_write(const uint8_t *buf, int len)
 static struct {
     int status;                 /* PLAT_WIFI_* */
     int pending;                /* the result when the join ends */
-    uint32_t t0;
+    uint32_t t0, join_ms;
     int net;
     int scanning;
     uint32_t scan_t0;
@@ -267,13 +283,14 @@ int plat_wifi_join(const uint8_t *ssid, int ssid_len, const uint8_t *pw, int pw_
     }
     g_wifi.status = PLAT_WIFI_JOINING;
     g_wifi.t0 = plat_ms();
-    logline("wifi: joining a %d byte name, takes %u ms", ssid_len, g_join_ms);
+    g_wifi.join_ms = g_wifi.net >= 0 && g_wifi.net == g_online ? 0 : g_join_ms;    /* --online: at once */
+    logline("wifi: joining a %d byte name, takes %u ms", ssid_len, g_wifi.join_ms);
     return 0;
 }
 
 int plat_wifi_status(uint8_t ip[4])
 {
-    if (g_wifi.status == PLAT_WIFI_JOINING && (uint32_t)(plat_ms() - g_wifi.t0) >= g_join_ms)
+    if (g_wifi.status == PLAT_WIFI_JOINING && (uint32_t)(plat_ms() - g_wifi.t0) >= g_wifi.join_ms)
         g_wifi.status = g_wifi.pending;
     if (g_wifi.status == PLAT_WIFI_UP)
         memcpy(ip, g_ip, 4);
@@ -288,6 +305,37 @@ void plat_wifi_leave(void)
 int plat_wifi_rssi(void)
 {
     return (g_wifi.status == PLAT_WIFI_UP && g_wifi.net >= 0) ? g_nets[g_wifi.net].rssi : 0;
+}
+
+/* pretend details: the 192.168.4.x network, a locally administered MAC,
+ * a BSSID from the network's place in the list */
+void plat_wifi_info(plat_wifi_info_t *i, int online)
+{
+    static const uint8_t mac[6] = { 0x02, 0x50, 0x57, 0x00, 0x00, 0x01 };
+    memset(i, 0, sizeof *i);
+    if (g_no_radio)
+        return;
+    memcpy(i->mac, mac, 6);
+    if (!online)
+        return;
+    static const uint8_t mask[4] = { 255, 255, 255, 0 }, gw[4] = { 192, 168, 4, 1 };
+    memcpy(i->netmask, mask, 4);
+    memcpy(i->gateway, gw, 4);
+    memcpy(i->dns, gw, 4);
+    i->bssid[0] = 0x02;
+    i->bssid[5] = (uint8_t)(g_wifi.net + 1);
+}
+
+static int g_power_save = 1;
+
+int plat_wifi_power_save(int on)
+{
+    if (g_no_radio)
+        return -1;
+    if (g_power_save != (on != 0))
+        logline("wifi: power save %s", on ? "on (the Pico's PM2)" : "off (CYW43_NONE_PM)");
+    g_power_save = on != 0;
+    return 0;
 }
 
 int plat_wifi_scan_start(void)
@@ -565,7 +613,46 @@ static struct {
     int32_t detail;
     int has_dest;
     struct sockaddr_in dest;
+    double tokens;              /* --rate */
+    uint32_t tokens_t;
+    /* --latency-ms, --power-save-ms: datagrams in, each with the time it is due */
+    int qn, qhead;
+    uint32_t qlast;
+    struct {
+        uint32_t due;
+        int len;
+        uint8_t ip[4];
+        uint16_t port;
+        uint8_t d[2048];
+    } q[16];
 } g_udp[PLAT_UDP_MAX];
+
+/* --loss-pct: the same datagrams lost every run */
+static int udp_lost(void)
+{
+    static uint32_t x = 0x2545F491u;
+    if (!g_loss_pct)
+        return 0;
+    x ^= x << 13;
+    x ^= x >> 17;
+    x ^= x << 5;
+    return x % 100u < g_loss_pct;
+}
+
+/* --power-save-ms: up to that long, while power save is on */
+
+static uint32_t udp_delay(void)
+{
+    static uint32_t x = 0x9E3779B9u;
+    uint32_t d = g_latency_ms;
+    if (g_ps_ms && g_power_save) {
+        x ^= x << 13;
+        x ^= x >> 17;
+        x ^= x << 5;
+        d += x % (g_ps_ms + 1);
+    }
+    return d;
+}
 
 /* resolves host for socket u; 0 ok */
 static int udp_resolve(int id, const char *host, uint16_t port)
@@ -620,6 +707,7 @@ int plat_udp_open(const char *host, uint16_t port, uint16_t lport)
     memset(&g_udp[id], 0, sizeof g_udp[id]);
     g_udp[id].used = 1;
     g_udp[id].fd = fd;
+    g_udp[id].tokens_t = plat_ms();
     g_udp[id].state = PLAT_TCP_OPEN;
     if (host)
         udp_resolve(id, host, port);
@@ -657,6 +745,10 @@ int plat_udp_send(int id, const uint8_t *buf, int len)
         return PLAT_ERR;
     if (!g_udp[id].has_dest || g_udp[id].state != PLAT_TCP_OPEN)
         return 0;
+    if (udp_lost()) {
+        logline("udp: a datagram out lost (--loss-pct)");
+        return len;
+    }
     ssize_t n = sendto(g_udp[id].fd, buf, (size_t)len, 0, (struct sockaddr *)&g_udp[id].dest,
                        sizeof g_udp[id].dest);
     if (n >= 0)
@@ -667,12 +759,75 @@ int plat_udp_send(int id, const uint8_t *buf, int len)
     return PLAT_ERR;
 }
 
+static int udp_take(int id, uint8_t *buf, int max, uint8_t ip[4], uint16_t *port);
+
 int plat_udp_recv(int id, uint8_t *buf, int max, uint8_t ip[4], uint16_t *port)
 {
     if (id < 0 || id >= PLAT_UDP_MAX || !g_udp[id].used)
         return 0;
+    if (!g_latency_ms && !g_ps_ms) {
+        for (;;) {
+            int n = udp_take(id, buf, max, ip, port);
+            if (n <= 0 || !udp_lost())
+                return n;
+            logline("udp: a datagram in lost (--loss-pct)");
+        }
+    }
+    /* everything that has come, into the queue with the time each is due
+     * (in order: none is due before the one ahead of it) */
+    uint32_t now = plat_ms();
+    for (;;) {
+        if (g_udp[id].qn == 16)
+            break;
+        int at = (g_udp[id].qhead + g_udp[id].qn) % 16;
+        int n = udp_take(id, g_udp[id].q[at].d, sizeof g_udp[id].q[at].d, g_udp[id].q[at].ip, &g_udp[id].q[at].port);
+        if (n <= 0)
+            break;
+        if (udp_lost()) {
+            logline("udp: a datagram in lost (--loss-pct)");
+            continue;
+        }
+        uint32_t due = now + udp_delay();
+        if (g_udp[id].qn && (int32_t)(due - g_udp[id].qlast) < 0)
+            due = g_udp[id].qlast;
+        g_udp[id].q[at].due = g_udp[id].qlast = due;
+        g_udp[id].q[at].len = n;
+        g_udp[id].qn++;
+    }
+    if (!g_udp[id].qn || (int32_t)(now - g_udp[id].q[g_udp[id].qhead].due) < 0)
+        return 0;
+    int h = g_udp[id].qhead;
+    int n = g_udp[id].q[h].len < max ? g_udp[id].q[h].len : max;
+    memcpy(buf, g_udp[id].q[h].d, (size_t)n);
+    if (ip)
+        memcpy(ip, g_udp[id].q[h].ip, 4);
+    if (port)
+        *port = g_udp[id].q[h].port;
+    g_udp[id].qhead = (h + 1) % 16;
+    g_udp[id].qn--;
+    return n;
+}
+
+/* a datagram from the socket, as --rate allows */
+static int udp_take(int id, uint8_t *buf, int max, uint8_t ip[4], uint16_t *port)
+{
     struct sockaddr_in from;
     socklen_t fl = sizeof from;
+    if (g_rate) {
+        /* a datagram comes when the bucket holds its size (at least
+         * one datagram's worth: 1500 bytes) */
+        uint32_t now = plat_ms();
+        g_udp[id].tokens += (double)(now - g_udp[id].tokens_t) * (double)g_rate / 1000.0;
+        g_udp[id].tokens_t = now;
+        double cap = (double)g_rate / 4 < 1500 ? 1500 : (double)g_rate / 4;
+        if (g_udp[id].tokens > cap)
+            g_udp[id].tokens = cap;
+        uint8_t peek[2048];
+        ssize_t k = recv(g_udp[id].fd, peek, sizeof peek, MSG_PEEK);
+        if (k < 0 || (double)k > g_udp[id].tokens)
+            return 0;
+        g_udp[id].tokens -= (double)k;
+    }
     ssize_t n = recvfrom(g_udp[id].fd, buf, (size_t)max, 0, (struct sockaddr *)&from, &fl);
     if (n < 0)
         return 0;
@@ -952,7 +1107,7 @@ static char *read_file(const char *path, size_t *len)
 
 int main(int argc, char **argv)
 {
-    const char *sock = NULL, *ca = NULL, *logpath = NULL;
+    const char *sock = NULL, *ca = NULL, *logpath = NULL, *act_as = NULL, *online = NULL;
     int use_stdio = 0;
     g_t0 = plat_ms();
     memset(g_mem_rec, 0xFF, sizeof g_mem_rec);
@@ -965,6 +1120,10 @@ int main(int argc, char **argv)
         else if (!strcmp(a, "--network")) { NEED(); add_network(v); }
         else if (!strcmp(a, "--join-ms")) { NEED(); g_join_ms = (uint32_t)strtoul(v, NULL, 10); }
         else if (!strcmp(a, "--creds")) { NEED(); g_creds_file = v; }
+        else if (!strcmp(a, "--online")) { NEED(); online = v; }
+        else if (!strcmp(a, "--latency-ms")) { NEED(); g_latency_ms = (uint32_t)strtoul(v, NULL, 10); }
+        else if (!strcmp(a, "--loss-pct")) { NEED(); g_loss_pct = (uint32_t)strtoul(v, NULL, 10); if (g_loss_pct > 100) die("--loss-pct: 0 to 100"); }
+        else if (!strcmp(a, "--power-save-ms")) { NEED(); g_ps_ms = (uint32_t)strtoul(v, NULL, 10); }
         else if (!strcmp(a, "--map")) {
             NEED();
             const char *eq = strchr(v, '=');
@@ -985,6 +1144,7 @@ int main(int argc, char **argv)
         else if (!strcmp(a, "--no-radio")) g_no_radio = 1;
         else if (!strcmp(a, "--fw-version")) { NEED(); pw_opt_version = v; }
         else if (!strcmp(a, "--protocol1")) pw_opt_protocol1 = 1;
+        else if (!strcmp(a, "--act-as")) { NEED(); act_as = v; }
         else if (!strcmp(a, "--bootsel-log")) { NEED(); g_bootsel_log = v; }
         else if (!strcmp(a, "-h") || !strcmp(a, "--help")) { fputs(USAGE, stdout); return 0; }
         else die("unknown option %s (try --help)", a);
@@ -992,10 +1152,40 @@ int main(int argc, char **argv)
     }
     if (!sock == !use_stdio)
         die("give --socket PATH or --stdio (try --help)");
+    if (act_as) {
+        if (!strcmp(act_as, "0.1.0"))
+            pw_opt_protocol1 = 1;
+        else if (!strcmp(act_as, "0.2.0"))
+            pw_opt_features = PW_FEAT_SETUP | PW_FEAT_BOOTSEL;
+        else if (!strcmp(act_as, "0.2.1"))
+            pw_opt_features = PW_FEAT_SETUP | PW_FEAT_BOOTSEL | PW_FEAT_FUJI | PW_FEAT_TNFS;
+        else if (strcmp(act_as, "0.2.2"))
+            die("--act-as: 0.1.0, 0.2.0, 0.2.1 or 0.2.2, not %s", act_as);
+        if (!pw_opt_version)
+            pw_opt_version = act_as;
+    }
     if (g_nnets == 0) {
         add_network("ParrotNet:parrot123:-45");
         add_network("Cafe Free::-70");
         add_network("Neighbour:secret99:-82");
+    }
+    if (online) {
+        /* saved as JOIN with save would save it, in memory or --creds */
+        for (int i = 0; i < g_nnets; i++)
+            if ((size_t)g_nets[i].ssid_len == strlen(online) && !memcmp(g_nets[i].ssid, online, strlen(online)))
+                g_online = i;
+        if (g_online < 0)
+            die("--online %s: not one of the networks (--network)", online);
+        pw_creds_t c;
+        memset(&c, 0, sizeof c);
+        c.ssid_len = (uint8_t)g_nets[g_online].ssid_len;
+        memcpy(c.ssid, g_nets[g_online].ssid, c.ssid_len);
+        c.pw_len = (uint8_t)g_nets[g_online].pw_len;
+        memcpy(c.pw, g_nets[g_online].pw, c.pw_len);
+        uint8_t rec[PW_CREDS_REC];
+        pw_creds_pack(&c, rec);
+        if (plat_creds_save(rec, PW_CREDS_REC))
+            die("--online: can't save to %s", g_creds_file);
     }
     if (logpath) {
         g_log = fopen(logpath, "a");

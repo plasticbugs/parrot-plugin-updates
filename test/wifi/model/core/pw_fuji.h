@@ -9,10 +9,12 @@
 
 /* requests (host -> adapter) and what the adapter sends back */
 enum {
-    PW_T_FUJI = 0x10, PW_T_FUJI_RESET = 0x11, PW_T_TNFS_GET = 0x12, PW_T_TNFS_STAT = 0x13
+    PW_T_FUJI = 0x10, PW_T_FUJI_RESET = 0x11, PW_T_TNFS_GET = 0x12, PW_T_TNFS_STAT = 0x13,
+    PW_T_TNFS_OPENDIR = 0x14, PW_T_TNFS_READDIR = 0x15, PW_T_TNFS_CLOSEDIR = 0x16   /* 0.2.2 */
 };
 enum {
     PW_R_FUJI = 0x90, PW_R_FUJI_RESET = 0x91, PW_R_TNFS_STAT = 0x93,
+    PW_R_TNFS_OPENDIR = 0x94, PW_R_TNFS_READDIR = 0x95, PW_R_TNFS_CLOSEDIR = 0x96,
     PW_EV_FUJI = 0xC8           /* data waiting on a unit (when asked for) */
 };
 

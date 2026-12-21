@@ -62,6 +62,7 @@ static void oq_drain(void)
 
 const char *pw_opt_version;
 int pw_opt_protocol1;
+uint16_t pw_opt_features = 0xFFFF;
 
 static int send_frame(uint8_t type, uint8_t tag, const uint8_t *p, uint16_t n)
 {
@@ -215,6 +216,48 @@ static size_t status_block(uint8_t *p, const pw_status_t *s)
     return pw_status_block(p, s);
 }
 
+/* the radio's power save: on (the chip's default) unless the host turned
+ * it off; back on when the host goes away */
+static uint8_t s_power_save = 1;
+
+int pw_power_save_on(void)
+{
+    return s_power_save;
+}
+
+int pw_power_save(int on)
+{
+    if (plat_radio_missing())
+        return 1;
+    if (plat_wifi_power_save(on != 0))
+        return 2;
+    s_power_save = (uint8_t)(on != 0);
+    plat_log(on ? "wifi: power save on" : "wifi: power save off");
+    return 0;
+}
+
+/* WIFI_INFO's reply: state, known, MAC, IP, netmask, gateway, DNS, DNS 2,
+ * BSSID, power save */
+void pw_wifi_info(uint8_t *r)
+{
+    plat_wifi_info_t i;
+    int online = W.state == PW_ST_ONLINE;
+    plat_wifi_info(&i, online);
+    memset(r, 0, PW_WIFI_INFO_LEN);
+    r[0] = W.state;
+    r[1] = (uint8_t)online;
+    memcpy(r + 2, i.mac, 6);
+    if (online) {
+        memcpy(r + 8, W.ip, 4);
+        memcpy(r + 12, i.netmask, 4);
+        memcpy(r + 16, i.gateway, 4);
+        memcpy(r + 20, i.dns, 4);
+        memcpy(r + 24, i.dns2, 4);
+        memcpy(r + 28, i.bssid, 6);
+    }
+    r[34] = s_power_save;
+}
+
 size_t pw_status_block(uint8_t *p, const pw_status_t *s)
 {
     p[0] = s->state;
@@ -269,6 +312,8 @@ static void join_end(int reason)
     if (reason == PW_RS_OK) {
         W.state = PW_ST_ONLINE;
         W.reason = PW_RS_OK;
+        if (!s_power_save && plat_wifi_power_save(0))   /* kept off across joins */
+            plat_log("wifi: couldn't keep power save off");
         if (W.req && W.req_save) {
             uint8_t rec[PW_CREDS_REC];
             pw_creds_pack(&W.cur, rec);
@@ -854,7 +899,7 @@ static void on_frame(void *ctx, uint8_t type, uint8_t tag, const uint8_t *p, uin
     case PW_T_SETUP:
     case PW_T_SETUP_STOP:
     case PW_T_BOOTSEL:
-        if (pw_opt_protocol1)
+        if (!pw_has(type == PW_T_BOOTSEL ? PW_FEAT_BOOTSEL : PW_FEAT_SETUP))
             send_error(tag, PW_ERR_UNKNOWN, type);
         else if (type == PW_T_BOOTSEL ? (n != 8 || memcmp(p, PW_BOOTSEL_MAGIC, 8) != 0) : n != 0)
             send_error(tag, PW_ERR_PAYLOAD, type);
@@ -864,6 +909,29 @@ static void on_frame(void *ctx, uint8_t type, uint8_t tag, const uint8_t *p, uin
             pw_setup_stop(w);
         else
             pw_req_bootsel(w);
+        break;
+    case PW_T_WIFI_INFO:
+        if (!pw_has(PW_FEAT_WIFI_INFO)) {
+            send_error(tag, PW_ERR_UNKNOWN, type);
+        } else if (n) {
+            send_error(tag, PW_ERR_PAYLOAD, type);
+        } else {
+            uint8_t r[PW_WIFI_INFO_LEN];
+            pw_wifi_info(r);
+            send_frame(PW_R_WIFI_INFO, tag, r, PW_WIFI_INFO_LEN);
+        }
+        break;
+    case PW_T_POWER_SAVE:
+        if (!pw_has(PW_FEAT_POWER)) {
+            send_error(tag, PW_ERR_UNKNOWN, type);
+        } else if (n != 1 || p[0] > 1) {
+            send_error(tag, PW_ERR_PAYLOAD, type);
+        } else {
+            uint8_t r[2];
+            r[0] = (uint8_t)pw_power_save(p[0]);
+            r[1] = s_power_save;
+            send_frame(PW_R_POWER_SAVE, tag, r, 2);
+        }
         break;
     default:
         if (type >= 0x10 && type <= 0x1F && !pw_opt_protocol1 && pw_fuji_request(type, tag, p, n))
@@ -909,7 +977,12 @@ static void bootsel_poll(uint32_t now)
 
 uint16_t pw_features(void)
 {
-    return (uint16_t)(PW_FEATURES | (plat_radio_missing() ? PW_FEAT_NO_RADIO : 0));
+    return (uint16_t)((PW_FEATURES & pw_opt_features) | (plat_radio_missing() ? PW_FEAT_NO_RADIO : 0));
+}
+
+int pw_has(uint16_t feature)
+{
+    return !pw_opt_protocol1 && (PW_FEATURES & pw_opt_features & feature) == feature;
 }
 
 static void on_byte(void *ctx, uint8_t b)
@@ -998,6 +1071,8 @@ void pw_host_reset(void)
     }
     pw_setup_host_gone();
     pw_fuji_reset();
+    if (!s_power_save && pw_power_save(1))
+        s_power_save = 1;           /* (the chip said no: it's at its default after a restart anyway) */
     clear_io();
 }
 

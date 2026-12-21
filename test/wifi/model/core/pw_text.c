@@ -3,6 +3,7 @@
 #include "pw.h"
 #include "pw_int.h"
 #include "pw_sha256.h"
+#include "pw_tnfsdir.h"
 #include <string.h>
 #include <stdio.h>
 
@@ -24,6 +25,10 @@ static const char HELP[] =
     "join NAME               an open network\r\n"
     "forget                  leave the network and forget it\r\n"
     "get URL                 fetch a URL: its status, redirects, length, speed and SHA-256\r\n"
+    "dir tnfs://HOST/FOLDER  list a folder on a TNFS server\r\n"
+    "info                    the addresses, gateway, DNS, MAC and BSSID\r\n"
+    "power off               the radio's power save off (lower latency)\r\n"
+    "power on                and back on (the default)\r\n"
     "setup                   start the setup network, for a phone to pick the Wi-Fi\r\n"
     "setup stop              stop it\r\n"
     "bootsel                 restart in the USB bootloader, to put a new UF2 on\r\n";
@@ -127,6 +132,39 @@ static void out_status(const pw_status_t *s)
         out_ip(s->ip);
     }
     out("\r\n");
+}
+
+static void out_mac(const uint8_t m[6])
+{
+    char b[24];
+    snprintf(b, sizeof b, "%02x:%02x:%02x:%02x:%02x:%02x", m[0], m[1], m[2], m[3], m[4], m[5]);
+    out(b);
+}
+
+/* WIFI_INFO's reply, as lines */
+static void out_info(const uint8_t *r)
+{
+    out("mac      ");
+    out_mac(r + 2);
+    if (!r[1]) {
+        out("\r\nnetwork  not known yet (not online)\r\n");
+    } else {
+        static const char *const names[] = { "address  ", "netmask  ", "gateway  ", "dns      ", "dns 2    " };
+        for (int i = 0; i < 5; i++) {
+            out("\r\n");
+            out(names[i]);
+            out_ip(r + 8 + 4 * i);
+        }
+        out("\r\nbssid    ");
+        out_mac(r + 28);
+        out("\r\n");
+    }
+    out(r[34] ? "power    power save on\r\n" : "power    power save off\r\n");
+}
+
+void pw_text_dir_done(void)
+{
+    prompt();
 }
 
 void pw_text_busy(void)
@@ -397,6 +435,28 @@ static void run_line(void)
         }
         s_waiting = 1;
         pw_req_get(w, 0, argv[1], strlen(argv[1]));
+    } else if (!strcmp(cmd, "dir")) {
+        if (argc != 2) {
+            out("dir tnfs://HOST/FOLDER\r\n");
+            prompt();
+            return;
+        }
+        s_waiting = 1;
+        pw_tnfsdir_text(argv[1], strlen(argv[1]));
+    } else if (!strcmp(cmd, "info")) {
+        uint8_t r[PW_WIFI_INFO_LEN];
+        pw_wifi_info(r);
+        out_info(r);
+        prompt();
+    } else if (!strcmp(cmd, "power")) {
+        if (argc != 2 || (strcmp(argv[1], "on") && strcmp(argv[1], "off"))) {
+            out("power off, or power on\r\n");
+        } else {
+            int r = pw_power_save(!strcmp(argv[1], "on"));
+            out(r == 1 ? "no Wi-Fi chip\r\n" : r ? "the chip said no\r\n" :
+                pw_power_save_on() ? "power save on\r\n" : "power save off\r\n");
+        }
+        prompt();
     } else {
         out("unknown command: ");
         out(cmd);
@@ -443,6 +503,8 @@ void pw_text_byte(uint8_t b)
     if (b == 3) {           /* Ctrl-C */
         if (pw_get_running() == 2) {
             pw_req_cancel();
+        } else if (pw_tnfsdir_text_running()) {
+            pw_tnfsdir_text_stop();
         } else {
             s_len = 0;
             out("^C\r\n");

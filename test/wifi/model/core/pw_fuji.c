@@ -11,6 +11,7 @@
 #include "pw_fuji.h"
 #include "pw_fuji_int.h"
 #include "pw_tnfs.h"
+#include "pw_tnfsdir.h"
 #include <string.h>
 #include <stdio.h>
 
@@ -283,6 +284,7 @@ void pw_fuji_reset(void)
     if (s_stat_busy)
         pw_tnfs_stop(&s_stat);
     s_stat_busy = 0;
+    pw_tnfsdir_reset();
 }
 
 /* The device spec: "N:" or "Nn:", then the URL, which ends at a 0, an end
@@ -922,7 +924,16 @@ static void stat_poll(uint32_t now)
 
 int pw_fuji_request(uint8_t type, uint8_t tag, const uint8_t *p, uint16_t n)
 {
+    uint16_t need = type <= PW_T_FUJI_RESET ? PW_FEAT_FUJI :
+                    type <= PW_T_TNFS_STAT ? PW_FEAT_TNFS : PW_FEAT_TNFS_DIR;
+    if (type > PW_T_TNFS_CLOSEDIR || !pw_has(need))
+        return 0;
     switch (type) {
+    case PW_T_TNFS_OPENDIR:
+    case PW_T_TNFS_READDIR:
+    case PW_T_TNFS_CLOSEDIR:
+        pw_tnfsdir_request(type, tag, p, n);
+        return 1;
     case PW_T_FUJI:
         fuji_request(tag, p, n);
         return 1;
@@ -1089,4 +1100,5 @@ void pw_fuji_poll(uint32_t now)
     }
     fn_http_idle_poll(now);
     stat_poll(now);
+    pw_tnfsdir_poll(now);
 }

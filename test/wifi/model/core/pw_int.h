@@ -66,6 +66,12 @@ void pw_req_get_src(pw_who_t w, uint32_t window, const char *url, size_t n, int 
 int  pw_send(uint8_t type, uint8_t tag, const uint8_t *p, uint16_t n);
 void pw_send_error(uint8_t tag, uint8_t code, uint8_t type);
 int  pw_online(void);           /* joined, with an address */
+/* WIFI_INFO's reply (PROTOCOL.md "Wi-Fi details"), PW_WIFI_INFO_LEN bytes */
+#define PW_WIFI_INFO_LEN 35
+void pw_wifi_info(uint8_t *r);
+/* the radio's power save: 0 done, 1 no radio, 2 the chip said no */
+int  pw_power_save(int on);
+int  pw_power_save_on(void);
 
 /* text.c */
 void pw_text_init(void);
@@ -77,6 +83,7 @@ void pw_text_join_done(int reason, const pw_status_t *st);
 void pw_text_forget_done(void);
 void pw_text_get_redirect(int n, const pw_url_t *u);
 void pw_text_get_head(int status, int64_t length);
+void pw_text_dir_done(void);    /* the terminal's dir ended (its lines are out) */
 void pw_text_get_end(int result, int status, int32_t detail, uint64_t bytes,
                      uint32_t ms_connect, uint32_t ms_body, const uint8_t sha[32]);
 void pw_text_wifi_event(const pw_status_t *st);

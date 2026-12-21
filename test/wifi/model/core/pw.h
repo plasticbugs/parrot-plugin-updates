@@ -6,7 +6,7 @@
 #include <stdint.h>
 #include <stddef.h>
 
-#define PW_FW_VERSION    "0.2.1"
+#define PW_FW_VERSION    "0.2.2"
 #define PW_BOARD         "pico2_w"
 #define PW_PROTOCOL      2          /* the newest it speaks; an empty HELLO gets 1 */
 #define PW_MAX_PAYLOAD   1024
@@ -23,19 +23,29 @@ enum {
     PW_R_FORGET = 0x85, PW_R_HEAD = 0x86, PW_R_DATA = 0x87, PW_R_END = 0x88,
     PW_EV_STATUS = 0xC2, PW_R_ERROR = 0xFF
 };
-/* protocol 2, setup (PROTOCOL.md "Setup"): requests 0x09-0x0F and events
- * 0xC3-0xC7 are setup's */
-enum { PW_T_SETUP = 0x09, PW_T_SETUP_STOP = 0x0A, PW_T_BOOTSEL = 0x0B };
-enum { PW_R_SETUP = 0x89, PW_R_SETUP_STOP = 0x8A, PW_R_BOOTSEL = 0x8B, PW_EV_SETUP = 0xC3 };
-/* HELLO's features (protocol 2): bits 0-7 setup's, 8 and up FujiNet's */
+/* protocol 2, the adapter's own (PROTOCOL.md "Setup", "Wi-Fi details"):
+ * requests 0x09-0x0F and events 0xC3-0xC7 */
+enum {
+    PW_T_SETUP = 0x09, PW_T_SETUP_STOP = 0x0A, PW_T_BOOTSEL = 0x0B,
+    PW_T_WIFI_INFO = 0x0C, PW_T_POWER_SAVE = 0x0D       /* 0.2.2 */
+};
+enum {
+    PW_R_SETUP = 0x89, PW_R_SETUP_STOP = 0x8A, PW_R_BOOTSEL = 0x8B,
+    PW_R_WIFI_INFO = 0x8C, PW_R_POWER_SAVE = 0x8D, PW_EV_SETUP = 0xC3
+};
+/* HELLO's features (protocol 2): bits 0-7 the adapter's own, 8 and up FujiNet's */
 #define PW_FEAT_SETUP     0x0001u   /* SETUP and SETUP_STOP */
 #define PW_FEAT_BOOTSEL   0x0002u   /* BOOTSEL: restart in the USB bootloader */
 #define PW_FEAT_NO_RADIO  0x0004u   /* no Wi-Fi chip answered: a Pico 2, not a Pico 2 W */
+#define PW_FEAT_WIFI_INFO 0x0008u   /* WIFI_INFO: addresses, gateway, DNS, MAC, BSSID (0.2.2) */
+#define PW_FEAT_POWER     0x0010u   /* POWER_SAVE: the radio's power save off and on (0.2.2) */
 /* bits 8 to 15 are FujiNet's */
 #define PW_FEAT_FUJI      0x0100u   /* FUJI and FUJI RESET */
 #define PW_FEAT_TNFS      0x0200u   /* TNFS GET and TNFS STAT */
+#define PW_FEAT_TNFS_DIR  0x0400u   /* TNFS OPENDIR, READDIR and CLOSEDIR (0.2.2) */
 /* what this firmware has (NO_RADIO is added at run time) */
-#define PW_FEATURES       (PW_FEAT_SETUP | PW_FEAT_BOOTSEL | PW_FEAT_FUJI | PW_FEAT_TNFS)
+#define PW_FEATURES       (PW_FEAT_SETUP | PW_FEAT_BOOTSEL | PW_FEAT_WIFI_INFO | PW_FEAT_POWER | \
+                           PW_FEAT_FUJI | PW_FEAT_TNFS | PW_FEAT_TNFS_DIR)
 #define PW_BOOTSEL_MAGIC  "BOOTSEL!"    /* BOOTSEL's payload, all 8 bytes */
 /* SETUP's result */
 enum { PW_SU_OK = 0, PW_SU_NO_RADIO = 1, PW_SU_FAILED = 2 };
@@ -93,10 +103,14 @@ void pw_scan_result(const uint8_t *ssid, int ssid_len, int rssi, int channel, in
 uint64_t pw_data_sent_total(void);
 
 /* The Mac model's pretend adapters (host/model.c): HELLO says this version,
- * and with protocol1 it answers as 0.1.0 did (no features, no protocol 2
- * requests). The Pico leaves them alone. */
+ * with protocol1 it answers as 0.1.0 did (no features, no protocol 2
+ * requests), and features keeps only those features (an older firmware:
+ * the others' requests get ERROR unknown type). The Pico leaves them alone. */
 extern const char *pw_opt_version;
 extern int pw_opt_protocol1;
+extern uint16_t pw_opt_features;
+/* 1 if this adapter has the feature (PW_FEAT_*) */
+int pw_has(uint16_t feature);
 
 /* Names, for logs and the terminal. */
 const char *pw_result_name(int result);

@@ -43,6 +43,20 @@ int  plat_wifi_join(const uint8_t *ssid, int ssid_len, const uint8_t *pw, int pw
 int  plat_wifi_status(uint8_t ip[4]);   /* PLAT_WIFI_*, ip filled when UP */
 void plat_wifi_leave(void);
 int  plat_wifi_rssi(void);              /* dBm of the joined network */
+/* The network's details (WIFI_INFO). mac is the radio's own, known with no
+ * network too (zeros with no radio); the rest only when online is 1 (the
+ * caller has seen PLAT_WIFI_UP), else zeros. DNS servers the network gave
+ * (DHCP), dns2 zeros if there is one only. An ioctl on the Pico (the
+ * BSSID): not on every loop. */
+typedef struct {
+    uint8_t mac[6];
+    uint8_t netmask[4], gateway[4], dns[4], dns2[4];
+    uint8_t bssid[6];
+} plat_wifi_info_t;
+void plat_wifi_info(plat_wifi_info_t *i, int online);
+/* The radio's power save: 1 its default (the Pico's PM2), 0 off (no power
+ * save: lower and steadier latency, more current). 0 = done. */
+int  plat_wifi_power_save(int on);
 /* Start a scan, 0 = started. Results go to pw_scan_result(). */
 int  plat_wifi_scan_start(void);
 int  plat_wifi_scan_busy(void);         /* 1 while the scan runs */
@@ -54,7 +68,7 @@ int plat_creds_erase(void);                       /* 0 = erased */
 
 /* ---- TCP ---- */
 #define PLAT_TCP_MAX 12     /* the GET, 8 units, kept-alive connections */
-#define PLAT_UDP_MAX 10     /* 8 units, a TNFS GET and a TNFS STAT */
+#define PLAT_UDP_MAX 11     /* 8 units, a TNFS GET, a TNFS STAT and a TNFS listing */
 enum {
     PLAT_TCP_RESOLVING,     /* looking up the name */
     PLAT_TCP_CONNECTING,

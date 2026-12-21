@@ -8,7 +8,7 @@
 #include <string.h>
 #include <stdio.h>
 
-enum { TS_RESOLVE, TS_MOUNT, TS_STAT, TS_OPEN, TS_READ };
+enum { TS_RESOLVE, TS_MOUNT, TS_STAT, TS_OPEN, TS_READ, TS_ASK };
 enum {
     TC_MOUNT = 0x00, TC_UMOUNT = 0x01, TC_READ = 0x21, TC_CLOSE = 0x23,
     TC_STAT = 0x24, TC_OPEN = 0x29
@@ -19,7 +19,7 @@ enum {
 #define TNFS_TRIES 6
 #define TNFS_RESOLVE_MS 30000u
 
-static uint8_t s_in[4 + 1 + 2 + PW_TNFS_BLOCK + 64];
+static uint8_t s_in[PW_TNFS_DGRAM];
 
 static int lower(int c)
 {
@@ -53,6 +53,7 @@ static void request(pw_tnfs_t *t, uint8_t cmd, const uint8_t *body, size_t n, ui
         memcpy(t->pkt + 4, body, n);
     t->pkt_len = (uint16_t)(4 + n);
     t->tries = 1;
+    t->ans_in = t->ans_lost = 0;
     t->wait_ms = t->retry_ms;
     send_now(t, now);
 }
@@ -82,7 +83,8 @@ void pw_tnfs_start(pw_tnfs_t *t, const char *url, size_t n, int want_body, uint3
     memset(t, 0, sizeof *t);
     t->udp = -1;
     t->length = -1;
-    t->want_body = (uint8_t)(want_body != 0);
+    t->want_body = (uint8_t)want_body;
+    t->max_tries = TNFS_TRIES;
     t->t_start = now;
     t->retry_ms = 1000;
     t->state = PW_F_CONNECT;
@@ -165,6 +167,11 @@ static void answered(pw_tnfs_t *t, const uint8_t *r, size_t n, uint32_t now)
             uint16_t ms = le16(r + 7);
             t->retry_ms = ms < 500 ? 500 : ms > 3000 ? 3000 : ms;
         }
+        if (t->want_body == PW_TNFS_SESSION) {
+            t->step = TS_ASK;           /* the owner's requests now */
+            t->state = PW_F_BODY;
+            return;
+        }
         t->step = TS_STAT;
         send_path(t, TC_STAT, NULL, 0, now);
         return;
@@ -231,6 +238,13 @@ static void answered(pw_tnfs_t *t, const uint8_t *r, size_t n, uint32_t now)
             t->data_len = (uint16_t)got;
         }
         return;
+    case TS_ASK:
+        if (t->ans) {
+            t->ans_len = (uint16_t)(n < t->ans_cap ? n : t->ans_cap);
+            memcpy(t->ans, r, t->ans_len);
+        }
+        t->ans_in = 1;
+        return;
     default:
         return;
     }
@@ -270,7 +284,10 @@ int pw_tnfs_poll(pw_tnfs_t *t, uint32_t now)
         answered(t, s_in, (size_t)n, now);
     }
     if (t->in_flight && t->state != PW_F_DONE && pw_since(now, t->t_sent) >= t->wait_ms) {
-        if (t->tries >= TNFS_TRIES) {
+        if (t->step == TS_ASK && t->tries >= t->max_tries) {
+            t->in_flight = 0;
+            t->ans_lost = 1;            /* the owner decides */
+        } else if (t->tries >= TNFS_TRIES) {
             plat_log("tnfs: no answer");
             finish(t, PW_TIMEOUT, 0);
         } else {
@@ -280,6 +297,14 @@ int pw_tnfs_poll(pw_tnfs_t *t, uint32_t now)
         }
     }
     return t->state;
+}
+
+void pw_tnfs_ask(pw_tnfs_t *t, uint8_t cmd, const uint8_t *body, size_t n, int tries, uint32_t now)
+{
+    if (t->step != TS_ASK || t->state != PW_F_BODY || n > sizeof t->pkt - 4)
+        return;
+    t->max_tries = (uint8_t)(tries < 1 ? 1 : tries > TNFS_TRIES ? TNFS_TRIES : tries);
+    request(t, cmd, body, n, now);
 }
 
 int pw_tnfs_read(pw_tnfs_t *t, uint8_t *out, size_t max, uint32_t now)

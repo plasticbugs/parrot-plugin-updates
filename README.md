@@ -18,6 +18,9 @@ needed.
    page opens on the phone. Pick your network there and type its
    password. The TV follows along. Or press 1 and pick your network on
    the TV.
+   If the page doesn't open (an iPhone that joined from its camera
+   doesn't open it), the code on the TV changes. Scan it again, or tap
+   the ParrotCart network in your phone's Wi-Fi settings.
 
 A Pico 2 with no Wi-Fi chip won't work, and the TV says so. So won't an
 older Pico. It has to be a Pico 2 W.
@@ -65,7 +68,7 @@ back.
   menu installs it.
 - On a FAT32 card, a file can be 8 MB at most with the usual 32 KB
   clusters. Every plugin fits.
-- The adapter's firmware, Parrot Wi-Fi 0.2.0, is inside UPDATES.CVP.
+- The adapter's firmware, Parrot Wi-Fi 0.2.1, is inside UPDATES.CVP.
   That makes the file about 1.1 MB.
 - Online Updater only writes to a Pico waiting for firmware. A USB stick
   or a card reader on the hub is never touched.
@@ -81,7 +84,7 @@ back.
   <https://github.com/raspberrypi/pico-sdk>
 - The QR code is Online Updater's own, MIT, made from the QR code
   standard (ISO/IEC 18004).
-- Parrot Wi-Fi 0.2.0, the adapter's firmware, by the Parrot Cart
+- Parrot Wi-Fi 0.2.1, the adapter's firmware, by the Parrot Cart
   contributors, MIT. It is built with the Pico SDK (BSD 3-Clause, (c)
   Raspberry Pi), TinyUSB (MIT, (c) hathach), cyw43-driver (Raspberry Pi's
   licence for its chips, (c) George Robotics), lwIP (BSD 3-Clause, (c)
@@ -107,7 +110,7 @@ ninja -C build
 
 That makes `build/UPDATES.CVP`. It goes in `/PLUGINS` on the card.
 
-The build puts `pico/PARROTWIFI.UF2` (Parrot Wi-Fi 0.2.0) at the end of
+The build puts `pico/PARROTWIFI.UF2` (Parrot Wi-Fi 0.2.1) at the end of
 `UPDATES.CVP`, on a 512-byte boundary, with `pico/uf2.py append`. The
 cart's menu copies only the plugin's image to flash, so the firmware
 costs card space and download size, not flash. `src/firmware.h` has its
@@ -139,6 +142,11 @@ writes it with a progress bar. A Parrot Wi-Fi with BOOTSEL (0.2.0 and
 up) restarts into its bootloader when asked. Older ones need the button.
 Wi-Fi setup by phone is the adapter's own network and page. The app
 shows its name, password and a QR code (`src/qr.c`) and follows along.
+Once a phone is on the network and the page isn't open on it (phase
+PHONE), the code is the page's address instead: iOS doesn't open the
+page by itself after a join from the camera's QR code (it does once the
+Wi-Fi page in Settings is opened), and the camera is still pointing at
+the TV.
 
 Key 9 opens a page that isn't in the help lines: each USB device with an
 address (VID:PID, hub and port, set up or not), the drives set up and
@@ -162,7 +170,9 @@ plugins site's repository (`PLUGINS_REPO`). The adapter's model is in
 `test/wifi`.
 
 The adapter's tests there: a new Pico set up, a phone on setup's page
-(`test/e2e/phone.py`), the Pico pulled halfway, a drive that isn't a
+(`test/e2e/phone.py`), an iPhone that joined from its camera and opened
+no page, so the TV's code becomes the page's address
+(`test/e2e/probe.py`), the Pico pulled halfway, a drive that isn't a
 Pico 2, damaged firmware on the card, a Pico 2 with no Wi-Fi, an old
 adapter updated through BOOTSEL, and one updated with its button.
 

@@ -1,3 +1,13 @@
+commit 9d2a60594579b82fba135b60933dc77a7175e2fe
+date   2026-12-21T00:39:31-08:00
+about  SDK cvnet.h: an iPhone joined from its camera doesn't open setup's page
+copied 2026-12-21T08:39:43Z by hand: the commit's diff applied to the copy below
+
+9d2a605 is the cart's branch picosetup, b53e2c5 and one commit: comments
+in cvnet.h only (an iPhone that joined setup's network from its camera
+doesn't open the page by itself; show its address as a second QR code in
+phase PHONE, and say to tap the network in the phone's Wi-Fi settings).
+
 commit b53e2c50d4b221c508375ccd6735ceef9618acc1
 date   2026-12-20T23:57:09-08:00
 about  SDK PICO_UF2: set up only Raspberry Pi's bootloader drives

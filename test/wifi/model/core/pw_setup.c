@@ -17,6 +17,7 @@
 #define REQ_MAX       2048      /* a request: its line, its headers and a form */
 #define OUT_MAX       7168      /* an answer */
 #define CONN_IDLE_MS  10000u
+#define CONN_QUIET_MS 3000u     /* a connection that hasn't said a word (a browser's spare) */
 #define PHONES_EVERY  500u
 
 typedef struct {
@@ -552,6 +553,25 @@ static void join_form(conn_t *c, const char *body, size_t len)
     memset(pw, 0, sizeof pw);
 }
 
+/* the Host header names this server: its address, ":80" or not */
+static int our_host(const char *host)
+{
+    const char *me = plat_ap_host();
+    size_t n = strlen(me);
+    for (size_t i = 0; i < n; i++)
+        if (lower(host[i]) != lower(me[i]))
+            return 0;
+    return !host[n] || !strcmp(host + n, ":80");
+}
+
+/* A phone's own check for a captive portal, not a person at the page:
+ * iOS's and macOS's (CaptiveNetworkSupport, which follows the redirect to
+ * the page) and Windows' (Microsoft NCSI). Android's never follows it. */
+static int is_check(const char *ua)
+{
+    return strstr(ua, "CaptiveNetworkSupport") != NULL || strstr(ua, "Microsoft NCSI") != NULL;
+}
+
 static void handle(conn_t *c)
 {
     char *head_end = strstr(c->in, "\r\n\r\n");
@@ -571,12 +591,22 @@ static void handle(conn_t *c)
         path[k] = 0;
     }
     header(c->in, "host", host, sizeof host);
+    char ua[64];
+    header(c->in, "user-agent", ua, sizeof ua);
     const char *body = head_end + 4;
     size_t blen = c->in_len - (size_t)(body - c->in);
+    uint8_t seen = U.page_seen;
+    uint32_t seen_at = U.page_at;
 
     c->out_len = 0;
-    if (host[0] && strcmp(host, plat_ap_host()) != 0) {
-        /* a phone's captive-portal check, or any other site: here instead */
+    if (host[0] && !our_host(host)) {
+        /* Any other site, and every phone's captive-portal check: here
+         * instead, at once. A redirect is what each of them takes as a
+         * captive portal: iOS and macOS (captive.apple.com and their other
+         * hosts, /hotspot-detect.html), Android and Samsung (/generate_204
+         * on connectivitycheck.gstatic.com, clients3.google.com,
+         * connectivitycheck.samsung.com...), Windows (www.msftconnecttest.com
+         * /connecttest.txt, www.msftncsi.com/ncsi.txt), Firefox, Linux. */
         finish(c, "302 Found", "/");
     } else if (!strcmp(method, "POST") && !strcmp(path, "/join")) {
         join_form(c, body, blen);
@@ -600,6 +630,11 @@ static void handle(conn_t *c)
         finish(c, "404 Not Found", NULL);
     } else {
         finish(c, "302 Found", "/");
+    }
+    if (is_check(ua)) {
+        /* the phone looked by itself: the page isn't open on it yet */
+        U.page_seen = seen;
+        U.page_at = seen_at;
     }
     memset(c->in, 0, sizeof c->in);
     c->in_len = 0;
@@ -679,7 +714,7 @@ static void serve(uint32_t now)
                 continue;
             }
         }
-        if (c->used && pw_since(now, c->last) >= CONN_IDLE_MS)
+        if (c->used && pw_since(now, c->last) >= (c->in_len || c->sending ? CONN_IDLE_MS : CONN_QUIET_MS))
             conn_drop(c, id);
     }
 }

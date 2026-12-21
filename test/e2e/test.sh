@@ -30,6 +30,10 @@
 #   phone     no network saved: setup's network, a phone on its page
 #             (phone.py) picks ParrotNet and sends its password, and the TV
 #             follows it to the lists (in real time: 12 s)
+#   pagecode  an iPhone joined from its camera: iOS's own check (redirected,
+#             then a look at the page) opens no page, so the TV's code turns
+#             into the page's address (read back by macOS) and says to tap
+#             the network in the phone's Wi-Fi settings
 #   fresh     a new Pico in its bootloader and a USB stick: yes, the
 #             firmware goes on, the adapter starts, setup comes up with
 #             its QR code (read back by macOS), and the stick is untouched
@@ -80,7 +84,7 @@ if wanted wifi || wanted install; then
     for s in "Wi-Fi setup" "With your phone:" "Pick your network with the stick" "Password for ParrotNet" "> parrot123_" "Joined ParrotNet." \
              "We found 16 plugins on your SD card." "7 have updates." \
              "item Firmware|[x] Cart firmware            1.20 > 1.21|Your cart has firmware 1.20. The newest is 1.21." \
-             "|[x] Online Updater         0.2.1 > 0.2.2|New: Faster card checks, and the Wi-Fi list sorted." \
+             "|[x] Online Updater         0.2.2 > 0.2.3|New: Faster card checks, and the Wi-Fi list sorted." \
              "item On the card twice|    Atari 7800" "item Newer than this site|    PSG Tracker" \
              "item Not on this site|    NES Info" "|PLUGINS/Test builds/MINE.CVP is a test build or from another place." \
              "item Can't be read|    BADID.CVP" "PLUGINS/ARCADE/DKONG.CVP: The file is cut short." \
@@ -97,7 +101,7 @@ if wanted install; then
     says "The new updater starts next time."
     grep -q "NES.CVP cut at" "$WORK/server.log" && grep -q "GET /objects/.*parrot-plugin-nes.* sent" "$WORK/server.log" ||
         fail "install: NES didn't come from GitHub after the cut"
-    check "$out/card.img" "$WORK" clean fw parrotcart.updates=0.2.2 parrotcart.mastersystem=0.3.1 parrotcart.nes=0.6.0 \
+    check "$out/card.img" "$WORK" clean fw parrotcart.updates=0.2.3 parrotcart.mastersystem=0.3.1 parrotcart.nes=0.6.0 \
         parrotcart.lua=0.1.10 parrotcart.mappy=0.1.9 parrotcart.zaxxon=0.1.2 "parrotcart.pce=file:$A/SYSTEMS/PCE.CVP" \
         "parrotcart.dlair=file:$A/ARCADE/DLAIR.CVP" "test.mine=file:$A/Test builds/MINE.CVP" \
         has:/PLUGINS/UPDATES.CVP
@@ -132,7 +136,7 @@ if wanted online; then
     while [ $i -lt "$k" ]; do s="$s $t:joy=down $((t + 100)):joy="; t=$((t + 300)); i=$((i + 1)); done
     CREDS=$WORK/creds run online "$WORK/cardO.img" 100000 "$s $t:joy=fire $((t + 100)):joy= $((t + 1000)):key=# $((t + 1200)):key="
     says "The new updater starts next time."
-    check "$out/card.img" "$WORK" clean parrotcart.updates=0.2.2 test.tiny=0.1.1 test.lobby=0.1.0 \
+    check "$out/card.img" "$WORK" clean parrotcart.updates=0.2.3 test.tiny=0.1.1 test.lobby=0.1.0 \
         has:/PLUGINS/UPDATES.CVP has:/PLUGINS/MINE/TINY.CVP nofile:/PLUGINS/TINY.CVP has:/PLUGINS/LOBBY.CVP
 fi
 
@@ -208,11 +212,30 @@ if wanted phone; then
     ! grep -q parrot123 "$out/screen.txt" "$out/log.txt" || fail "phone: the password came to the cart"
 fi
 
+if wanted pagecode; then
+    echo "pagecode"
+    rm -f "$WORK/probe.log"
+    python3 -I "$here/probe.py" 18767 "$WORK/probe.log" &
+    ppid=$!
+    REALTIME=1 WALL=60 run pagecode "$WORK/cardA.img" 12000 "11000:snap=page" --setup-port 18767
+    wait $ppid 2>/dev/null || fail "pagecode: iOS's check didn't get through (probe.log)"
+    cp "$WORK/probe.log" "$out/probe.log"
+    for s in "Wi-Fi setup" "With your phone:" "Scan the code again" "If the page doesn't" "your phone's Wi-Fi" \
+             "127.0.0.1:18767 in"; do says "$s"; done
+    ! grep -q "Pick your network on" "$out/screen.txt" || fail "pagecode: the TV said the page was open"
+    if command -v swift >/dev/null 2>&1; then
+        got=$(swift "$P/test/qr/decode.swift" "$out/page.png" 2>/dev/null)
+        if [ "$got" = "http://127.0.0.1:18767/" ]; then echo "  the QR code reads $got"; else fail "pagecode: the QR code reads \"$got\""; fi
+    else
+        echo "  (no swift: the QR code wasn't read back)"
+    fi
+fi
+
 if wanted fresh; then
     echo "fresh"
     NET=after PICO=boot STICK=1 run fresh "$WORK/cardP.img" 20000 "3000:joy=fire 3200:joy= 15000:snap=setup"
     for s in "A Raspberry Pi Pico is plugged in" "Set up this Pico as your Wi-Fi adapter?" "Checking the firmware on the card" \
-             "Writing Parrot Wi-Fi 0.2.0..." "The adapter has Parrot Wi-Fi 0.2.0 now." "With your phone:" "Its password:"; do says "$s"; done
+             "Writing Parrot Wi-Fi 0.2.1..." "The adapter has Parrot Wi-Fi 0.2.1 now." "With your phone:" "Its password:"; do says "$s"; done
     given; stick_ok; qr_check setup
 fi
 
@@ -220,7 +243,7 @@ if wanted pulled; then
     echo "pulled"
     NET=after PICO=boot run pulled "$WORK/cardP.img" 20000 "3000:joy=fire 3200:joy= 5000:pico=off 6500:pico=boot"
     says "The Pico was unplugged before the end."
-    says "The adapter has Parrot Wi-Fi 0.2.0 now."
+    says "The adapter has Parrot Wi-Fi 0.2.1 now."
     grep -q "the Pico was pulled out" "$out/log.txt" || fail "pulled: the Pico wasn't pulled out while it was written"
     given
 fi
@@ -241,7 +264,7 @@ if wanted usbpage; then
     for s in "USB devices" "Addr VID:PID    Hub Port  Set up" "  9  05E3:0610   0    0   yes" \
              "  1  2E8A:000F   9    1   yes" "  2  0781:5583   9    2   yes" "  3  2E8A:10FF   9    3   yes" \
              "Drives: 1 set up, 0 gone" "Left alone: 1, last 0781:5583" "Adapter: answered, HELLO 1" \
-             "Its port: came 1, went 0, now 1" "Parrot Wi-Fi 0.2.0, protocol 2, 0x0003" "Pico: not an RP2350" \
+             "Its port: came 1, went 0, now 1" "Parrot Wi-Fi 0.2.1, protocol 2, 0x0303" "Pico: not an RP2350" \
              "9: back"; do says "$s"; done
     stick_ok
     OLD="--protocol1 --fw-version 0.1.0" run usbpage-old "$WORK/cardP.img" 5000 "3000:key=9 3200:key="
@@ -267,10 +290,10 @@ fi
 if wanted update; then
     echo "update"
     [ -s "$WORK/creds" ] || fail "update: run wifi first (its saved network)"
-    CREDS=$WORK/creds OLD="--fw-version 0.1.5" run update "$WORK/cardP.img" 30000 "12000:key=4 12200:key= 13000:joy=fire 13200:joy="
-    for s in "4: update the Wi-Fi adapter to 0.2.0" "Your adapter has Parrot Wi-Fi 0.1.5." \
-             "The adapter is restarting, ready for new" "Writing Parrot Wi-Fi 0.2.0..." \
-             "The adapter has Parrot Wi-Fi 0.2.0 now."; do says "$s"; done
+    CREDS=$WORK/creds OLD="--fw-version 0.2.0" run update "$WORK/cardP.img" 30000 "12000:key=4 12200:key= 13000:joy=fire 13200:joy="
+    for s in "4: update the Wi-Fi adapter to 0.2.1" "Your adapter has Parrot Wi-Fi 0.2.0." \
+             "The adapter is restarting, ready for new" "Writing Parrot Wi-Fi 0.2.1..." \
+             "The adapter has Parrot Wi-Fi 0.2.1 now."; do says "$s"; done
     [ -s "$out/bootsel.log" ] || fail "update: the adapter wasn't sent to its bootloader"
     grep -q "the adapter restarted in its USB bootloader" "$out/log.txt" || fail "update: no bootloader after BOOTSEL"
     given
@@ -282,7 +305,7 @@ if wanted button; then
     CREDS=$WORK/creds OLD="--protocol1 --fw-version 0.1.0" run button "$WORK/cardP.img" 30000 \
         "12000:key=4 12200:key= 13000:joy=fire 13200:joy= 15000:net=off 17000:pico=boot"
     for s in "Your adapter has Parrot Wi-Fi 0.1.0." "Hold the button on the Pico while you" \
-             "Writing Parrot Wi-Fi 0.2.0..." "The adapter has Parrot Wi-Fi 0.2.0 now."; do says "$s"; done
+             "Writing Parrot Wi-Fi 0.2.1..." "The adapter has Parrot Wi-Fi 0.2.1 now."; do says "$s"; done
     [ ! -s "$out/bootsel.log" ] || fail "button: BOOTSEL went to Parrot Wi-Fi 0.1.0"
     given
 fi
@@ -300,7 +323,7 @@ if wanted sim; then
         CREDS=$WORK/sim/wifi/creds sh "$here/sim.sh" install "$WORK/cardA.img" 120000 "15000:key=# 15200:key="
         [ "$(cat "$out/rc")" = 0 ] || { tail -5 "$out/err.txt"; fail "sim-install: the run failed"; }
         says "7 done, 1 didn't work."
-        check "$out/card.img" "$WORK" clean fw parrotcart.updates=0.2.2 parrotcart.mastersystem=0.3.1 parrotcart.nes=0.6.0 \
+        check "$out/card.img" "$WORK" clean fw parrotcart.updates=0.2.3 parrotcart.mastersystem=0.3.1 parrotcart.nes=0.6.0 \
             parrotcart.lua=0.1.10 parrotcart.mappy=0.1.9 parrotcart.zaxxon=0.1.2 "parrotcart.pce=file:$A/SYSTEMS/PCE.CVP"
         rm -f "$WORK/sim/wifi/card.img" "$out/card.img"
     fi

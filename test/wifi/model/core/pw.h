@@ -6,7 +6,7 @@
 #include <stdint.h>
 #include <stddef.h>
 
-#define PW_FW_VERSION    "0.2.0"
+#define PW_FW_VERSION    "0.2.1"
 #define PW_BOARD         "pico2_w"
 #define PW_PROTOCOL      2          /* the newest it speaks; an empty HELLO gets 1 */
 #define PW_MAX_PAYLOAD   1024
@@ -31,7 +31,11 @@ enum { PW_R_SETUP = 0x89, PW_R_SETUP_STOP = 0x8A, PW_R_BOOTSEL = 0x8B, PW_EV_SET
 #define PW_FEAT_SETUP     0x0001u   /* SETUP and SETUP_STOP */
 #define PW_FEAT_BOOTSEL   0x0002u   /* BOOTSEL: restart in the USB bootloader */
 #define PW_FEAT_NO_RADIO  0x0004u   /* no Wi-Fi chip answered: a Pico 2, not a Pico 2 W */
-#define PW_FEATURES       (PW_FEAT_SETUP | PW_FEAT_BOOTSEL)
+/* bits 8 to 15 are FujiNet's */
+#define PW_FEAT_FUJI      0x0100u   /* FUJI and FUJI RESET */
+#define PW_FEAT_TNFS      0x0200u   /* TNFS GET and TNFS STAT */
+/* what this firmware has (NO_RADIO is added at run time) */
+#define PW_FEATURES       (PW_FEAT_SETUP | PW_FEAT_BOOTSEL | PW_FEAT_FUJI | PW_FEAT_TNFS)
 #define PW_BOOTSEL_MAGIC  "BOOTSEL!"    /* BOOTSEL's payload, all 8 bytes */
 /* SETUP's result */
 enum { PW_SU_OK = 0, PW_SU_NO_RADIO = 1, PW_SU_FAILED = 2 };
@@ -55,7 +59,8 @@ enum {
 enum {
     PW_OK = 0, PW_NO_WIFI = 1, PW_BAD_URL = 2, PW_DNS = 3, PW_CONNECT = 4,
     PW_TLS = 5, PW_CERT = 6, PW_HTTP = 7, PW_REDIRECT = 8, PW_TIMEOUT = 9,
-    PW_CUT = 10, PW_HOST = 11, PW_CANCELLED = 12, PW_MEMORY = 13
+    PW_CUT = 10, PW_HOST = 11, PW_CANCELLED = 12, PW_MEMORY = 13,
+    PW_TNFS = 14    /* protocol 2: the TNFS server said no (its error code is the status) */
 };
 
 /* timings, in milliseconds */

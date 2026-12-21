@@ -15,6 +15,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <time.h>
 #include <unistd.h>
 #include <arpa/inet.h>
@@ -176,6 +177,14 @@ static const char *type_name(uint8_t t)
     case 0x87: return "DATA";
     case 0x88: return "END";
     case 0xC2: return "EVENT";
+    case 0x10: return "FUJI";
+    case 0x11: return "FRESET";
+    case 0x12: return "TNFSGET";
+    case 0x13: return "TNFSSTAT";
+    case 0x90: return "FUJI";
+    case 0x91: return "FRESET";
+    case 0x93: return "TNFSSTAT";
+    case 0xC8: return "FUJIEV";
     case 0xFF: return "ERROR";
     default: return "?";
     }
@@ -354,18 +363,35 @@ int plat_creds_erase(void)
 
 /* ---------------- TCP ---------------- */
 
-static struct {
-    int fd;
+/* PLAT_TCP_MAX connections at once, as on the Pico; an id is its slot */
+typedef struct {
+    int fd;                     /* -1: the slot is free */
     int state;
     int32_t detail;
-} g_conn = { -1, PLAT_TCP_FAILED, 0 };
-static double g_tokens;
-static uint32_t g_tokens_t;
+    double tokens;              /* --rate */
+    uint32_t tokens_t;
+} model_conn_t;
+static model_conn_t g_conns[PLAT_TCP_MAX];
+
+static void conns_init(void)
+{
+    static int done;
+    if (done)
+        return;
+    done = 1;
+    for (int i = 0; i < PLAT_TCP_MAX; i++)
+        g_conns[i].fd = -1;
+}
+
+static model_conn_t *conn_of(int id)
+{
+    return (id >= 0 && id < PLAT_TCP_MAX) ? &g_conns[id] : NULL;
+}
 
 static int allowed(const char *host)
 {
     for (int i = 0; i < g_nallow; i++)
-        if (strcmp(g_allow[i], host) == 0)
+        if (strcasecmp(g_allow[i], host) == 0)     /* host names ignore case */
             return 1;
     return 0;
 }
@@ -376,17 +402,34 @@ static void set_nonblock(int fd)
     fcntl(fd, F_SETFL, fl | O_NONBLOCK);
 }
 
+/* a slot for a new connection: free ones have fd -1 and state FAILED, so
+ * one that failed at once (fd -1) still answers state until closed; used
+ * marks the ones handed out */
+static uint8_t g_conn_used[PLAT_TCP_MAX];
+
 int plat_tcp_open(const char *host, uint16_t port)
 {
-    if (g_conn.fd >= 0)
-        plat_tcp_close(0);
-    g_conn.detail = 0;
-    g_tokens = 0;
-    g_tokens_t = plat_ms();
+    conns_init();
+    int id = -1;
+    for (int i = 0; i < PLAT_TCP_MAX; i++)
+        if (!g_conn_used[i]) {
+            id = i;
+            break;
+        }
+    if (id < 0) {
+        logline("connect %s:%u: no connection free", host, port);
+        return -1;
+    }
+    model_conn_t *c = &g_conns[id];
+    g_conn_used[id] = 1;
+    c->fd = -1;
+    c->detail = 0;
+    c->tokens = 0;
+    c->tokens_t = plat_ms();
     if (!allowed(host)) {
         logline("connect %s:%u: not allowed (use --allow)", host, port);
-        g_conn.state = PLAT_TCP_FAILED;
-        return 0;
+        c->state = PLAT_TCP_FAILED;
+        return id;
     }
     struct addrinfo hints, *res = NULL;
     memset(&hints, 0, sizeof hints);
@@ -397,109 +440,255 @@ int plat_tcp_open(const char *host, uint16_t port)
     int e = getaddrinfo(host, ps, &hints, &res);
     if (e || !res) {
         logline("dns %s: %s", host, gai_strerror(e));
-        g_conn.state = PLAT_TCP_DNS_FAILED;
-        g_conn.detail = e;
-        return 0;
+        c->state = PLAT_TCP_DNS_FAILED;
+        c->detail = e;
+        return id;
     }
     int fd = socket(AF_INET, SOCK_STREAM, 0);
     if (fd < 0) {
         freeaddrinfo(res);
-        g_conn.state = PLAT_TCP_FAILED;
-        g_conn.detail = errno;
-        return 0;
+        c->state = PLAT_TCP_FAILED;
+        c->detail = errno;
+        return id;
     }
     set_nonblock(fd);
     int one = 1;
     setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof one);
+#ifdef SO_NOSIGPIPE
+    setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof one);
+#endif
     int r = connect(fd, res->ai_addr, res->ai_addrlen);
     freeaddrinfo(res);
-    g_conn.fd = fd;
+    c->fd = fd;
     if (r == 0) {
-        g_conn.state = PLAT_TCP_OPEN;
+        c->state = PLAT_TCP_OPEN;
     } else if (errno == EINPROGRESS) {
-        g_conn.state = PLAT_TCP_CONNECTING;
+        c->state = PLAT_TCP_CONNECTING;
     } else {
-        g_conn.state = PLAT_TCP_FAILED;
-        g_conn.detail = errno;
+        c->state = PLAT_TCP_FAILED;
+        c->detail = errno;
     }
-    return 0;
+    return id;
 }
 
 int plat_tcp_state(int id, int32_t *detail)
 {
-    (void)id;
-    if (g_conn.state == PLAT_TCP_CONNECTING) {
-        struct pollfd p = { g_conn.fd, POLLOUT, 0 };
+    model_conn_t *c = conn_of(id);
+    if (!c || !g_conn_used[id]) {
+        if (detail)
+            *detail = 0;
+        return PLAT_TCP_FAILED;
+    }
+    if (c->state == PLAT_TCP_CONNECTING) {
+        struct pollfd p = { c->fd, POLLOUT, 0 };
         if (poll(&p, 1, 0) > 0) {
             int err = 0;
             socklen_t l = sizeof err;
-            getsockopt(g_conn.fd, SOL_SOCKET, SO_ERROR, &err, &l);
+            getsockopt(c->fd, SOL_SOCKET, SO_ERROR, &err, &l);
             if (err) {
-                g_conn.state = PLAT_TCP_FAILED;
-                g_conn.detail = err;
+                c->state = PLAT_TCP_FAILED;
+                c->detail = err;
                 logline("connect: %s", strerror(err));
             } else {
-                g_conn.state = PLAT_TCP_OPEN;
+                c->state = PLAT_TCP_OPEN;
             }
         }
     }
     if (detail)
-        *detail = g_conn.detail;
-    return g_conn.state;
+        *detail = c->detail;
+    return c->state;
 }
 
 int plat_tcp_read(int id, uint8_t *buf, int max)
 {
-    (void)id;
-    if (g_conn.fd < 0)
+    model_conn_t *c = conn_of(id);
+    if (!c || c->fd < 0 || c->state != PLAT_TCP_OPEN)
         return PLAT_ERR;
     if (g_rate) {
         uint32_t now = plat_ms();
-        g_tokens += (double)(now - g_tokens_t) * (double)g_rate / 1000.0;
-        g_tokens_t = now;
+        c->tokens += (double)(now - c->tokens_t) * (double)g_rate / 1000.0;
+        c->tokens_t = now;
         double cap = (double)g_rate / 4 < 1 ? 1 : (double)g_rate / 4;
-        if (g_tokens > cap)
-            g_tokens = cap;
-        if (g_tokens < 1)
+        if (c->tokens > cap)
+            c->tokens = cap;
+        if (c->tokens < 1)
             return 0;
-        if ((double)max > g_tokens)
-            max = (int)g_tokens;
+        if ((double)max > c->tokens)
+            max = (int)c->tokens;
     }
-    ssize_t n = recv(g_conn.fd, buf, (size_t)max, 0);
+    ssize_t n = recv(c->fd, buf, (size_t)max, 0);
     if (n > 0) {
         if (g_rate)
-            g_tokens -= (double)n;
+            c->tokens -= (double)n;
         return (int)n;
     }
     if (n == 0)
         return PLAT_EOF;
     if (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR)
         return 0;
-    g_conn.detail = errno;
+    c->detail = errno;
     return PLAT_ERR;
 }
 
 int plat_tcp_write(int id, const uint8_t *buf, int len)
 {
-    (void)id;
-    if (g_conn.fd < 0 || g_conn.state != PLAT_TCP_OPEN)
+    model_conn_t *c = conn_of(id);
+    if (!c || c->fd < 0 || c->state != PLAT_TCP_OPEN)
         return PLAT_ERR;
-    ssize_t n = send(g_conn.fd, buf, (size_t)len, 0);
+    ssize_t n = send(c->fd, buf, (size_t)len, 0);
     if (n >= 0)
         return (int)n;
     if (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR)
         return 0;
-    g_conn.detail = errno;
+    c->detail = errno;
     return PLAT_ERR;
 }
 
 void plat_tcp_close(int id)
 {
-    (void)id;
-    if (g_conn.fd >= 0)
-        close(g_conn.fd);
-    g_conn.fd = -1;
-    g_conn.state = PLAT_TCP_FAILED;
+    model_conn_t *c = conn_of(id);
+    if (!c)
+        return;
+    if (c->fd >= 0)
+        close(c->fd);
+    c->fd = -1;
+    c->state = PLAT_TCP_FAILED;
+    g_conn_used[id] = 0;
+}
+
+/* ---------------- UDP ---------------- */
+
+static struct {
+    int used;
+    int fd;
+    int state;                  /* PLAT_TCP_OPEN, DNS_FAILED, FAILED */
+    int32_t detail;
+    int has_dest;
+    struct sockaddr_in dest;
+} g_udp[PLAT_UDP_MAX];
+
+/* resolves host for socket u; 0 ok */
+static int udp_resolve(int id, const char *host, uint16_t port)
+{
+    if (!allowed(host)) {
+        logline("udp %s:%u: not allowed (use --allow)", host, port);
+        g_udp[id].state = PLAT_TCP_FAILED;
+        return -1;
+    }
+    struct addrinfo hints, *res = NULL;
+    memset(&hints, 0, sizeof hints);
+    hints.ai_family = AF_INET;
+    hints.ai_socktype = SOCK_DGRAM;
+    char ps[8];
+    snprintf(ps, sizeof ps, "%u", port);
+    int e = getaddrinfo(host, ps, &hints, &res);
+    if (e || !res) {
+        logline("dns %s: %s", host, gai_strerror(e));
+        g_udp[id].state = PLAT_TCP_DNS_FAILED;
+        g_udp[id].detail = e;
+        return -1;
+    }
+    memcpy(&g_udp[id].dest, res->ai_addr, sizeof g_udp[id].dest);
+    freeaddrinfo(res);
+    g_udp[id].has_dest = 1;
+    g_udp[id].state = PLAT_TCP_OPEN;
+    return 0;
+}
+
+int plat_udp_open(const char *host, uint16_t port, uint16_t lport)
+{
+    int id = -1;
+    for (int i = 0; i < PLAT_UDP_MAX; i++)
+        if (!g_udp[i].used) {
+            id = i;
+            break;
+        }
+    if (id < 0)
+        return -1;
+    int fd = socket(AF_INET, SOCK_DGRAM, 0);
+    if (fd < 0)
+        return -1;
+    set_nonblock(fd);
+    if (lport) {
+        struct sockaddr_in a;
+        memset(&a, 0, sizeof a);
+        a.sin_family = AF_INET;
+        a.sin_port = htons(lport);
+        if (bind(fd, (struct sockaddr *)&a, sizeof a))
+            logline("udp: port %u is taken here, using another", lport);
+    }
+    memset(&g_udp[id], 0, sizeof g_udp[id]);
+    g_udp[id].used = 1;
+    g_udp[id].fd = fd;
+    g_udp[id].state = PLAT_TCP_OPEN;
+    if (host)
+        udp_resolve(id, host, port);
+    return id;
+}
+
+int plat_udp_state(int id, int32_t *detail)
+{
+    if (id < 0 || id >= PLAT_UDP_MAX || !g_udp[id].used)
+        return PLAT_TCP_FAILED;
+    if (detail)
+        *detail = g_udp[id].detail;
+    return g_udp[id].state;
+}
+
+void plat_udp_dest(int id, const char *host, const uint8_t ip[4], uint16_t port)
+{
+    if (id < 0 || id >= PLAT_UDP_MAX || !g_udp[id].used)
+        return;
+    if (host) {
+        udp_resolve(id, host, port);
+        return;
+    }
+    memset(&g_udp[id].dest, 0, sizeof g_udp[id].dest);
+    g_udp[id].dest.sin_family = AF_INET;
+    g_udp[id].dest.sin_port = htons(port);
+    memcpy(&g_udp[id].dest.sin_addr, ip, 4);
+    g_udp[id].has_dest = 1;
+    g_udp[id].state = PLAT_TCP_OPEN;
+}
+
+int plat_udp_send(int id, const uint8_t *buf, int len)
+{
+    if (id < 0 || id >= PLAT_UDP_MAX || !g_udp[id].used)
+        return PLAT_ERR;
+    if (!g_udp[id].has_dest || g_udp[id].state != PLAT_TCP_OPEN)
+        return 0;
+    ssize_t n = sendto(g_udp[id].fd, buf, (size_t)len, 0, (struct sockaddr *)&g_udp[id].dest,
+                       sizeof g_udp[id].dest);
+    if (n >= 0)
+        return len;
+    if (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR || errno == ENOBUFS)
+        return 0;
+    g_udp[id].detail = errno;
+    return PLAT_ERR;
+}
+
+int plat_udp_recv(int id, uint8_t *buf, int max, uint8_t ip[4], uint16_t *port)
+{
+    if (id < 0 || id >= PLAT_UDP_MAX || !g_udp[id].used)
+        return 0;
+    struct sockaddr_in from;
+    socklen_t fl = sizeof from;
+    ssize_t n = recvfrom(g_udp[id].fd, buf, (size_t)max, 0, (struct sockaddr *)&from, &fl);
+    if (n < 0)
+        return 0;
+    if (ip)
+        memcpy(ip, &from.sin_addr, 4);
+    if (port)
+        *port = ntohs(from.sin_port);
+    return (int)n;
+}
+
+void plat_udp_close(int id)
+{
+    if (id < 0 || id >= PLAT_UDP_MAX || !g_udp[id].used)
+        return;
+    close(g_udp[id].fd);
+    g_udp[id].used = 0;
 }
 
 int plat_map_url(const char *url, char *out, int outsz)

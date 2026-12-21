@@ -1,6 +1,7 @@
 /* Parrot Wi-Fi: what the core needs from the platform (the Pico 2 W glue in
  * pico/, or the Mac model in host/). Everything is non-blocking: the core
- * polls. Only one TCP connection is used at a time. */
+ * polls. Several TCP connections and UDP sockets can be open at once (the
+ * GET, the FujiNet units, TNFS): up to PLAT_TCP_MAX and PLAT_UDP_MAX. */
 #ifndef PW_PLAT_H
 #define PW_PLAT_H
 
@@ -52,6 +53,8 @@ int plat_creds_save(const uint8_t *rec, int len); /* 0 = saved */
 int plat_creds_erase(void);                       /* 0 = erased */
 
 /* ---- TCP ---- */
+#define PLAT_TCP_MAX 12     /* the GET, 8 units, kept-alive connections */
+#define PLAT_UDP_MAX 10     /* 8 units, a TNFS GET and a TNFS STAT */
 enum {
     PLAT_TCP_RESOLVING,     /* looking up the name */
     PLAT_TCP_CONNECTING,
@@ -62,7 +65,7 @@ enum {
 #define PLAT_EOF (-1)   /* the server closed its side */
 #define PLAT_ERR (-2)   /* the connection broke */
 /* Look up the host and connect, without blocking. A connection id >= 0,
- * or -1 if there is no memory for one. */
+ * or -1 if there is no memory for one. Nagle is off. */
 int  plat_tcp_open(const char *host, uint16_t port);
 int  plat_tcp_state(int id, int32_t *detail);
 /* Received bytes stay with the platform until read here, and the TCP
@@ -96,6 +99,26 @@ void plat_random(uint8_t *buf, int n);  /* for setup's password */
 void plat_board_id(uint8_t id[8]);      /* for setup's network name */
 /* Restart in the USB bootloader (the Mac model: hang up, as a replug). */
 void plat_bootsel(void);
+
+/* ---- UDP ---- */
+/* A UDP socket on local port lport (0, or lport taken: any free port).
+ * With a host, it looks the host up and sends to host:port; without
+ * (NULL), it has no destination until plat_udp_dest(). An id >= 0, or -1
+ * if there is no memory for one. */
+int  plat_udp_open(const char *host, uint16_t port, uint16_t lport);
+/* PLAT_TCP_RESOLVING while the destination is looked up, PLAT_TCP_OPEN
+ * when it can send (or has no destination), PLAT_TCP_DNS_FAILED or
+ * PLAT_TCP_FAILED. */
+int  plat_udp_state(int id, int32_t *detail);
+/* A new destination: a name to look up, or (host NULL) the address ip. */
+void plat_udp_dest(int id, const char *host, const uint8_t ip[4], uint16_t port);
+/* Sends one datagram to the destination: len, 0 if it can't now (no
+ * destination yet, no memory), PLAT_ERR if it never will. */
+int  plat_udp_send(int id, const uint8_t *buf, int len);
+/* The next datagram received: its length (bytes past max are lost), 0 if
+ * none; ip and port (may be NULL) get the sender. */
+int  plat_udp_recv(int id, uint8_t *buf, int max, uint8_t ip[4], uint16_t *port);
+void plat_udp_close(int id);
 
 /* Mac model only: fetch a URL from somewhere else. Write the URL to use
  * into out and return 1, or return 0 to fetch it as it is. */

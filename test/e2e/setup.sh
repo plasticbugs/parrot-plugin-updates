@@ -3,7 +3,7 @@
 # WORK from a copy of the plugins site and the Updates build:
 #
 #   WORK/site      the plugins site as tools/build_site.py builds it, plus
-#                  Online Updater 0.2.2 (tagged online), a tiny test plugin
+#                  Online Updater 0.2.3 (tagged online), a tiny test plugin
 #                  (test.tiny 0.1.1) and an online one (test.lobby 0.1.0) in
 #                  its registry, and firmware 1.21 in its firmware.json
 #   WORK/shop      PARROTCART.UF2 for that firmware.json (random bytes: the
@@ -18,7 +18,7 @@
 #   WORK/cardP.img FAT16: Online Updater as built in /PLUGINS/MINE, with the
 #                  Wi-Fi firmware at the end of its file (the Wi-Fi adapter's tests)
 #   WORK/cardD.img the same in /PLUGINS, a byte of that firmware changed
-#   WORK/cardO.img FAT16: Online Updater 0.2.1 in /PLUGINS, Tiny 0.1.0 in
+#   WORK/cardO.img FAT16: Online Updater 0.2.2 in /PLUGINS, Tiny 0.1.0 in
 #                  /PLUGINS/MINE
 #
 # Every plugin on the cards is one of the site's, its header changed where
@@ -45,7 +45,7 @@ mv "$E/sitecopy/_site" "$E/site"
 rm -rf "$E/sitecopy"
 mkdir -p "$E/site/plugins/parrotcart.updates"
 python3 "$SD/mkcvp.py" "$P/build/updates.uf2" "$E/site/plugins/parrotcart.updates/UPDATES.CVP" --id parrotcart.updates \
-    --name "Online Updater" --version 0.2.2 --by "Parrot Cart" --uses usb-host --icon "$P/src/icon.txt" --readme "$P/README.md" >/dev/null
+    --name "Online Updater" --version 0.2.3 --by "Parrot Cart" --uses usb-host --icon "$P/src/icon.txt" --readme "$P/README.md" >/dev/null
 python3 -I "$here/world.py" "$E" "$P/build/UPDATES.CVP"
 sh "$P/tools/mkcard.sh" "$E/cards/A" "$E/cardA.img" fat16 mbr 64 8
 sh "$P/tools/mkcard.sh" "$E/cards/B" "$E/cardB.img" exfat mbr 32

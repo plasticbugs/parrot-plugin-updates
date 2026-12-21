@@ -8,6 +8,8 @@
 #include "pw_creds.h"
 #include "pw_sha256.h"
 #include "pw_tls.h"
+#include "pw_fuji.h"
+#include "pw_tnfs.h"
 #include <string.h>
 #include <stdio.h>
 
@@ -116,6 +118,16 @@ static void send_error(uint8_t tag, uint8_t code, uint8_t type)
     send_frame(PW_R_ERROR, tag, p, 2);
 }
 
+int pw_send(uint8_t type, uint8_t tag, const uint8_t *p, uint16_t n)
+{
+    return send_frame(type, tag, p, n);
+}
+
+void pw_send_error(uint8_t tag, uint8_t code, uint8_t type)
+{
+    send_error(tag, code, type);
+}
+
 static void busy(pw_who_t w, uint8_t type)
 {
     if (w.setup)
@@ -192,6 +204,11 @@ void pw_status_peek(pw_status_t *s)
 }
 
 size_t pw_status_block(uint8_t *p, const pw_status_t *s);
+
+int pw_online(void)
+{
+    return W.state == PW_ST_ONLINE;
+}
 
 static size_t status_block(uint8_t *p, const pw_status_t *s)
 {
@@ -429,8 +446,10 @@ static void scan_poll(uint32_t now)
 /* GET */
 
 static pw_fetch_t F;
+static pw_tnfs_t T;             /* a TNFS GET (protocol 2) */
 static struct {
     uint8_t active;             /* 0 none, 1 binary, 2 terminal */
+    uint8_t tnfs;               /* from TNFS (T), not HTTP (F) */
     uint8_t tag;
     uint8_t head_sent;
     uint8_t blocked;
@@ -445,6 +464,27 @@ static struct {
 int pw_get_running(void)
 {
     return G.active;
+}
+
+/* the GET's source: F for http(s), T for tnfs */
+#define SRC(field) (G.tnfs ? T.field : F.field)
+
+static int src_poll(uint32_t now)
+{
+    return G.tnfs ? pw_tnfs_poll(&T, now) : pw_fetch_poll(&F, now);
+}
+
+static int src_read(uint8_t *buf, size_t n, uint32_t now)
+{
+    return G.tnfs ? pw_tnfs_read(&T, buf, n, now) : pw_fetch_read(&F, buf, n, now);
+}
+
+static void src_stop(void)
+{
+    if (G.tnfs)
+        pw_tnfs_stop(&T);
+    else
+        pw_fetch_stop(&F);
 }
 
 static void get_end(int result, int status, int32_t detail)
@@ -468,11 +508,17 @@ static void get_end(int result, int status, int32_t detail)
         put32(p + 7, (uint32_t)detail);
         send_frame(PW_R_END, G.tag, p, 11);
     }
-    pw_fetch_stop(&F);
+    src_stop();
     G.active = 0;
 }
 
 void pw_req_get(pw_who_t w, uint32_t window, const char *url, size_t n)
+{
+    /* the terminal's get takes tnfs:// too */
+    pw_req_get_src(w, window, url, n, w.text && n >= 7 && !strncmp(url, "tnfs://", 7));
+}
+
+void pw_req_get_src(pw_who_t w, uint32_t window, const char *url, size_t n, int tnfs)
 {
     if (G.active) {
         busy(w, PW_T_GET);
@@ -485,20 +531,24 @@ void pw_req_get(pw_who_t w, uint32_t window, const char *url, size_t n)
     G.window = window;
     G.t_start = now;
     G.drained_seen = s_oq_drained;
+    G.tnfs = (uint8_t)(tnfs != 0);
     pw_sha256_init(&G.sha);
     if (W.state != PW_ST_ONLINE) {
         get_end(PW_NO_WIFI, 0, 0);
         return;
     }
-    pw_fetch_start(&F, url, n, now);
-    if (F.state == PW_F_DONE)
-        get_end(F.result, F.status, F.detail);
+    if (G.tnfs)
+        pw_tnfs_start(&T, url, n, 1, now);
+    else
+        pw_fetch_start(&F, url, n, now);
+    if (SRC(state) == PW_F_DONE)
+        get_end(SRC(result), SRC(status), SRC(detail));
 }
 
 void pw_req_cancel(void)
 {
     if (G.active)
-        get_end(PW_CANCELLED, F.status, 0);
+        get_end(PW_CANCELLED, SRC(status), 0);
 }
 
 /* The host can't take more now. 60 s of that with no ACK and no USB
@@ -513,9 +563,10 @@ static void get_blocked(uint32_t now)
         G.blocked = 1;
         G.blocked_since = now;
     }
-    pw_fetch_hold(&F, now);
+    if (!G.tnfs)
+        pw_fetch_hold(&F, now);
     if (pw_since(now, G.blocked_since) >= PW_HOST_TIMEOUT_MS)
-        get_end(PW_HOST, F.status, 0);
+        get_end(PW_HOST, SRC(status), 0);
 }
 
 static void get_poll(uint32_t now)
@@ -523,13 +574,13 @@ static void get_poll(uint32_t now)
     static uint8_t buf[PW_MAX_PAYLOAD];
     if (!G.active)
         return;
-    int st = pw_fetch_poll(&F, now);
-    while (G.active == 2 && G.shown_redirects < F.redirects) {
+    int st = src_poll(now);
+    while (G.active == 2 && !G.tnfs && G.shown_redirects < F.redirects) {
         G.shown_redirects = F.redirects;
         pw_text_get_redirect(F.redirects, &F.url);
     }
     if (st == PW_F_DONE) {
-        get_end(F.result, F.status, F.detail);
+        get_end(SRC(result), SRC(status), SRC(detail));
         return;
     }
     if (st != PW_F_BODY)
@@ -537,20 +588,21 @@ static void get_poll(uint32_t now)
     if (!G.head_sent) {
         if (G.active == 1) {
             uint8_t p[7];
-            uint32_t len = (F.length < 0 || F.length >= 0xFFFFFFFFLL) ? 0xFFFFFFFFu : (uint32_t)F.length;
-            put16(p, (uint16_t)F.status);
+            int64_t flen = SRC(length);
+            uint32_t len = (flen < 0 || flen >= 0xFFFFFFFFLL) ? 0xFFFFFFFFu : (uint32_t)flen;
+            put16(p, (uint16_t)SRC(status));
             put32(p + 2, len);
-            p[6] = F.redirects;
+            p[6] = SRC(redirects);
             if (send_frame(PW_R_HEAD, G.tag, p, 7))
                 return;                     /* no room yet: try again */
         } else {
-            pw_text_get_head(F.status, F.length);
+            pw_text_get_head(SRC(status), SRC(length));
         }
         G.head_sent = 1;
         G.t_head = now;
         G.last_data = now;
-        if (F.status != 200) {
-            get_end(PW_HTTP, F.status, 0);
+        if (SRC(status) != 200) {
+            get_end(PW_HTTP, SRC(status), 0);
             return;
         }
     }
@@ -570,7 +622,7 @@ static void get_poll(uint32_t now)
             return;
         }
         G.blocked = 0;
-        int got = pw_fetch_read(&F, buf, n, now);
+        int got = src_read(buf, n, now);
         if (got > 0) {
             if (G.active == 1) {
                 send_frame(PW_R_DATA, G.tag, buf, (uint16_t)got);
@@ -584,7 +636,7 @@ static void get_poll(uint32_t now)
         } else if (got == 0) {
             return;
         } else {
-            get_end(F.result, F.status, F.detail);
+            get_end(SRC(result), SRC(status), SRC(detail));
             return;
         }
     }
@@ -814,6 +866,8 @@ static void on_frame(void *ctx, uint8_t type, uint8_t tag, const uint8_t *p, uin
             pw_req_bootsel(w);
         break;
     default:
+        if (type >= 0x10 && type <= 0x1F && !pw_opt_protocol1 && pw_fuji_request(type, tag, p, n))
+            break;
         /* only requests get an answer, so two adapters (or an echo)
          * can't talk to each other forever */
         if (type >= 0x01 && type <= 0x3F)
@@ -916,6 +970,7 @@ void pw_start(void)
     clear_io();
     pw_setup_reset();
     s_bootsel = 0;
+    pw_fuji_init();
     s_led = -1;
     if (pw_tls_init())
         plat_log("tls: setup failed");
@@ -938,10 +993,11 @@ void pw_host_reset(void)
 {
     if (G.active) {
         plat_log("get: stopped, the host went away");
-        pw_fetch_stop(&F);
+        src_stop();
         G.active = 0;
     }
     pw_setup_host_gone();
+    pw_fuji_reset();
     clear_io();
 }
 
@@ -971,6 +1027,7 @@ void pw_poll(void)
     wifi_poll(now);
     get_poll(now);
     pw_setup_poll(now);
+    pw_fuji_poll(now);
     report_changes();
     oq_drain();
     bootsel_poll(now);
@@ -983,7 +1040,7 @@ const char *pw_result_name(int r)
 {
     static const char *const names[] = {
         "OK", "NO_WIFI", "BAD_URL", "DNS", "CONNECT", "TLS", "CERT", "HTTP",
-        "REDIRECT", "TIMEOUT", "CUT", "HOST", "CANCELLED", "MEMORY"
+        "REDIRECT", "TIMEOUT", "CUT", "HOST", "CANCELLED", "MEMORY", "TNFS"
     };
     return (r >= 0 && r < (int)(sizeof names / sizeof names[0])) ? names[r] : "?";
 }

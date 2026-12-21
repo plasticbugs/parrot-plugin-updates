@@ -60,6 +60,12 @@ void pw_setup_scan_done(const pw_net_t *nets, int n);
 void pw_setup_busy(void);
 void pw_setup_host_gone(void);
 void pw_setup_join_end(int reason, const uint8_t *ssid, int len);
+/* a GET from http(s) (tnfs = 0) or TNFS (tnfs = 1) */
+void pw_req_get_src(pw_who_t w, uint32_t window, const char *url, size_t n, int tnfs);
+/* for pw_fuji.c: a frame to the host (0, or -1 if there was no room) */
+int  pw_send(uint8_t type, uint8_t tag, const uint8_t *p, uint16_t n);
+void pw_send_error(uint8_t tag, uint8_t code, uint8_t type);
+int  pw_online(void);           /* joined, with an address */
 
 /* text.c */
 void pw_text_init(void);

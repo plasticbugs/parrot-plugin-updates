@@ -938,7 +938,8 @@ static struct {
     bool lost;                          // the adapter went: setup again when it's back
     int err;                            // the start's result
     uint32_t online_t;                  // when setup said ONLINE (us, | 1)
-    char qr_net[33], qr_pw[13];         // what the QR code says
+    char qr_net[33], qr_pw[13];         // what the QR code says: the network
+    bool qr_page;                       // or the setup page's address
 } su;
 static cvnet_setup_t sus;
 static qr_t qr;
@@ -1010,12 +1011,20 @@ static void setup_step(void) {
         setup_start();
         return;
     }
-    if (on && sus.network[0] && (strcmp(su.qr_net, sus.network) || strcmp(su.qr_pw, sus.password))) {
+    // The code: the network to join, then, once a phone is on it, the
+    // setup page's address. An iPhone that joined from its camera doesn't
+    // open the page by itself (iOS shows it once Settings > Wi-Fi is
+    // opened), and its camera is still pointing here.
+    const bool page = on && sus.phase == CVNET_SETUP_PHONE && sus.page[0];
+    if (on && sus.network[0] &&
+        (page != su.qr_page || strcmp(su.qr_net, sus.network) || strcmp(su.qr_pw, sus.password))) {
         char t[96];
-        const int n = qr_wifi_text(t, sizeof t, sus.network, sus.password);
-        if (n < 0 || !qr_make(&qr, (const uint8_t *)t, n)) qr.size = 0;
+        const int n = page ? snprintf(t, sizeof t, "http://%s/", sus.page)
+                           : qr_wifi_text(t, sizeof t, sus.network, sus.password);
+        if (n < 0 || n >= (int)sizeof t || !qr_make(&qr, (const uint8_t *)t, n)) qr.size = 0;
         snprintf(su.qr_net, sizeof su.qr_net, "%s", sus.network);
         snprintf(su.qr_pw, sizeof su.qr_pw, "%s", sus.password);
+        su.qr_page = page;
     }
     if (sus.phase == CVNET_SETUP_ONLINE) {      // a moment to see it, then on
         if (!su.online_t) {
@@ -1055,6 +1064,14 @@ static void show_setup(void) {
         say(3, C_WHITE, C_BLACK, "Starting the setup network...");
     } else if (!on) {
         wrap2(3, C_WHITE, "Setup has stopped. Press 2 to start it again.");
+    } else if (sus.phase == CVNET_SETUP_PHONE && su.qr_page && qr.size) {
+        // a phone is on the network, the page isn't open on it yet
+        wrapat(3, 1, QR_COL, C_WHITE, "With your phone:");
+        wrapat(5, 3, QR_COL, C_WHITE, "Scan the code again to open the setup page.");
+        snprintf(s, sizeof s, "If the page doesn't open, tap %s in your phone's Wi-Fi settings.", sus.network);
+        wrapat(9, 5, QR_COL, C_LYELLOW, s);
+        snprintf(s, sizeof s, "Or open %s in its browser.", sus.page);
+        wrapat(14, 3, QR_COL, C_WHITE, s);
     } else {
         wrapat(3, 1, QR_COL, C_WHITE, "With your phone:");
         wrapat(5, 3, QR_COL, C_WHITE, "Scan the code with the camera, or join this network:");
@@ -1064,13 +1081,13 @@ static void show_setup(void) {
         const cvnet_job_t j = {.kind = CVNET_JOB_JOIN, .why = sus.why};
         switch (sus.phase) {
         case CVNET_SETUP_PHONE:
-            snprintf(s, sizeof s, "A phone is on it. If no page opens, open %s in its browser.", sus.page);
+            snprintf(s, sizeof s, "A phone is on it. If no page opens, tap %s in its Wi-Fi settings.", sus.network);
             break;
         case CVNET_SETUP_PAGE: snprintf(s, sizeof s, "Pick your network on the phone and type its password there."); break;
         case CVNET_SETUP_JOINING: snprintf(s, sizeof s, "Joining %s...", sus.ssid); break;
         case CVNET_SETUP_ONLINE: snprintf(s, sizeof s, "Online through %s.", sus.ssid); break;
         case CVNET_SETUP_FAILED: snprintf(s, sizeof s, "Can't join %s. %s", sus.ssid, cvnet_words(CVNET_E_ADAPTER, &j)); break;
-        default: snprintf(s, sizeof s, "A page opens on the phone. Pick your network there."); break;
+        default: snprintf(s, sizeof s, "Then the setup page opens, or this code changes to open it."); break;
         }
         wrapat(13, 4, QR_COL, sus.phase == CVNET_SETUP_ONLINE ? C_LGREEN : sus.phase == CVNET_SETUP_FAILED ? C_LRED : C_WHITE, s);
     }

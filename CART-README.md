@@ -18,6 +18,9 @@ needed.
    page opens on the phone. Pick your network there and type its
    password. The TV follows along. Or press 1 and pick your network on
    the TV.
+   If the page doesn't open (an iPhone that joined from its camera
+   doesn't open it), the code on the TV changes. Scan it again, or tap
+   the ParrotCart network in your phone's Wi-Fi settings.
 
 A Pico 2 with no Wi-Fi chip won't work, and the TV says so. So won't an
 older Pico. It has to be a Pico 2 W.
@@ -65,7 +68,7 @@ back.
   menu installs it.
 - On a FAT32 card, a file can be 8 MB at most with the usual 32 KB
   clusters. Every plugin fits.
-- The adapter's firmware, Parrot Wi-Fi 0.2.0, is inside UPDATES.CVP.
+- The adapter's firmware, Parrot Wi-Fi 0.2.1, is inside UPDATES.CVP.
   That makes the file about 1.1 MB.
 - Online Updater only writes to a Pico waiting for firmware. A USB stick
   or a card reader on the hub is never touched.
@@ -81,7 +84,7 @@ back.
   <https://github.com/raspberrypi/pico-sdk>
 - The QR code is Online Updater's own, MIT, made from the QR code
   standard (ISO/IEC 18004).
-- Parrot Wi-Fi 0.2.0, the adapter's firmware, by the Parrot Cart
+- Parrot Wi-Fi 0.2.1, the adapter's firmware, by the Parrot Cart
   contributors, MIT. It is built with the Pico SDK (BSD 3-Clause, (c)
   Raspberry Pi), TinyUSB (MIT, (c) hathach), cyw43-driver (Raspberry Pi's
   licence for its chips, (c) George Robotics), lwIP (BSD 3-Clause, (c)

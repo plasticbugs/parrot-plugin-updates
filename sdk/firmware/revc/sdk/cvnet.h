@@ -218,10 +218,14 @@ int cvnet_adapter_protocol(void);
 uint16_t cvnet_adapter_features(void);
 
 // Setup mode: the adapter starts a Wi-Fi network of its own (WPA2, its
-// password made fresh each time) for a phone to join. The phone's sign-in
-// page opens by itself and lists the networks; the user picks one there,
-// types its password on the phone, and the adapter joins it and saves it.
-// The password the user types never comes to the cart. A request: it ends
+// password made fresh each time) for a phone to join. Most phones then open
+// its sign-in page by itself. An iPhone that joined from its camera's QR
+// code doesn't (iOS shows it once Settings > Wi-Fi is opened): once the
+// phase is PHONE, show the page's address ("http://" page "/") as a second
+// QR code, and say to tap the network in the phone's Wi-Fi settings. The
+// page lists the networks; the user picks one there, types its password on
+// the phone, and the adapter joins it and saves it. The password the user
+// types never comes to the cart. A request: it ends
 // with 0 once setup's network is up (cvnet_setup() then has its name and
 // password, for the screen and a QR code), CVNET_E_NO_RADIO, or CVNET_E_OLD.
 // Setup stops by itself 10 seconds after the adapter is online, after 15
@@ -233,7 +237,7 @@ int cvnet_setup_stop(void);
 enum {                                  // cvnet_setup_t.phase
     CVNET_SETUP_OFF = 0,                // not running
     CVNET_SETUP_WAITING = 1,            // the network is up, no phone on it yet
-    CVNET_SETUP_PHONE = 2,              // a phone joined it
+    CVNET_SETUP_PHONE = 2,              // a phone joined it, the page not open on it yet
     CVNET_SETUP_PAGE = 3,               // the setup page is open on the phone
     CVNET_SETUP_JOINING = 4,            // joining the network picked (ssid)
     CVNET_SETUP_ONLINE = 5,             // online through ssid: setup ends in 10 seconds

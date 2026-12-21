@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Parrot Cart contributors
 //
-// Updates: the plugins on the SD card brought up to date over Wi-Fi, with a
+// Online Updater: the plugins on the SD card brought up to date over Wi-Fi, with a
 // Parrot Wi-Fi adapter (a Raspberry Pi Pico 2 W running PARROTWIFI.UF2) on
 // the cart's USB hub. It reads the card's plugins, gets the plugins site's
 // registry.json and firmware.json, and lists them as the site's Update page
@@ -36,7 +36,7 @@
 #include "card.h"
 #include "reg.h"
 
-#define NAME "Updates"
+#define NAME "Online Updater"
 #ifndef SITE                            // (the tests point it at a copy of the site)
 #define SITE "https://plasticbugs.github.io/parrot-cart-plugins/"
 #endif
@@ -408,7 +408,7 @@ static struct {
     char dir[DIR_LEN], name[FILE_LEN], part[FILE_LEN + 8];
     uint32_t size;
     int done, failed;
-    bool self;                          // Updates updated itself
+    bool self;                          // the app updated itself
 } ins;
 
 static const char *const W_WRITE = "We couldn't write to the card. Check that it isn't locked.";
@@ -456,7 +456,7 @@ static void stop_install(int r, const cvnet_job_t *j) {
     mode = M_LIST;
     set_status(C_LRED, "%s Press # to go on.", cvnet_words(r, j));
     if (ins.done) {
-        snprintf(note, sizeof note, "Updates: %d updated", ins.done);
+        snprintf(note, sizeof note, "Online Updater: %d updated", ins.done);
         cvk_note(note);
     }
 }
@@ -504,8 +504,8 @@ static void install_done(void) {
         set_status(C_LYELLOW, "%d done, %d didn't work. Press 2 to check again.", ins.done, ins.failed);
     else
         set_status(C_LRED, "%s", "It didn't work. The list says why. Press 2 to check again.");
-    if (ins.self) snprintf(status + strlen(status), sizeof status - strlen(status), " The new Updates starts next time.");
-    snprintf(note, sizeof note, "Updates: %d updated", ins.done);
+    if (ins.self) snprintf(status + strlen(status), sizeof status - strlen(status), " The new updater starts next time.");
+    snprintf(note, sizeof note, "Online Updater: %d updated", ins.done);
     cvk_note(ins.done ? note : NAME);
 }
 

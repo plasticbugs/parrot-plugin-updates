@@ -1,4 +1,4 @@
-# Updates
+# Online Updater
 
 Updates the plugins on your SD card over Wi-Fi. It also gets new
 plugins, and new cart firmware for the menu to install.
@@ -30,7 +30,7 @@ back.
 
 - The adapter keeps your Wi-Fi password. It never goes on the SD card.
 - Each download is checked before it replaces anything. If the cable
-  comes out or the power goes off, you keep the old plugin, and Updates
+  comes out or the power goes off, you keep the old plugin, and the updater
   finishes the job the next time it starts.
 - Plugins you made or got elsewhere are left alone.
 - New firmware goes on the card as PARROTCART.UF2. Press RESET and the

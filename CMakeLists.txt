@@ -1,4 +1,4 @@
-# Updates: Updates the plugins on your SD card over Wi-Fi, with a Parrot Wi-Fi adapter on the USB hub.
+# Online Updater: updates the plugins on your SD card over Wi-Fi, with a Parrot Wi-Fi adapter on the USB hub.
 #
 #   cmake -B build -G Ninja -DPICO_SDK_PATH=$HOME/pico-sdk
 #   ninja -C build                     -> build/UPDATES.CVP
@@ -35,5 +35,5 @@ cvfont_use(updates)                  # the 6x8 font with lower case: 40 columns
 
 # The plugin (docs/plugin-rules.md): the ID is yours for good; the version
 # is the release's tag without its v.
-cvcart_plugin(updates ID parrotcart.updates NAME "Updates" VERSION 0.1.0 BY "Parrot Cart"
+cvcart_plugin(updates ID parrotcart.updates NAME "Online Updater" VERSION 0.1.1 BY "Parrot Cart"
               ICON src/icon.txt README CART-README.md FILE UPDATES.CVP)

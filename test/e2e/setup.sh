@@ -3,7 +3,7 @@
 # WORK from a copy of the plugins site and the Updates build:
 #
 #   WORK/site      the plugins site as tools/build_site.py builds it, plus
-#                  Updates 0.1.1 and a tiny test plugin (test.tiny 0.1.1) in
+#                  Online Updater 0.1.2 and a tiny test plugin (test.tiny 0.1.1) in
 #                  its registry, and firmware 1.21 in its firmware.json
 #   WORK/shop      PARROTCART.UF2 for that firmware.json (random bytes: the
 #                  app checks a file, it never runs it)
@@ -39,7 +39,7 @@ mv "$E/sitecopy/_site" "$E/site"
 rm -rf "$E/sitecopy"
 mkdir -p "$E/site/plugins/parrotcart.updates"
 python3 "$SD/mkcvp.py" "$P/build/updates.uf2" "$E/site/plugins/parrotcart.updates/UPDATES.CVP" --id parrotcart.updates \
-    --name Updates --version 0.1.1 --by "Parrot Cart" --uses usb-host --icon "$P/src/icon.txt" --readme "$P/README.md" >/dev/null
+    --name "Online Updater" --version 0.1.2 --by "Parrot Cart" --uses usb-host --icon "$P/src/icon.txt" --readme "$P/README.md" >/dev/null
 python3 -I "$here/world.py" "$E" "$P/build/UPDATES.CVP"
 sh "$P/tools/mkcard.sh" "$E/cards/A" "$E/cardA.img" fat16 mbr 64 8
 sh "$P/tools/mkcard.sh" "$E/cards/B" "$E/cardB.img" exfat mbr 32

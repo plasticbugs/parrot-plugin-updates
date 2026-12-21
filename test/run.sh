@@ -337,17 +337,17 @@ b2b_fails() {
 #                   and checked, its mark written, the old plugin still
 #                   there): the next start finishes it, with no network
 if wanted updates; then
-    PC_END=2000 run updates-nocard "$kit/src" 'RESET: back to the menu, its bottom line "Updates"'
+    PC_END=2000 run updates-nocard "$kit/src" 'RESET: back to the menu, its bottom line "Online Updater"'
     python3 -I "$kit/test/cvp.py" "$out/tiny.cvp" test.tiny Tiny 0.1.0 9000
     card "MS-DOS FAT32:MBRSPUD:fat32" "$out/tiny.cvp=/PLUGINS/TINY.CVP" /PLUGINS/ARCADE
-    PC_CARD=$out/card-fat32.cdr PC_END=3000 run updates "$kit/src" 'RESET: back to the menu, its bottom line "Updates"'
+    PC_CARD=$out/card-fat32.cdr PC_END=3000 run updates "$kit/src" 'RESET: back to the menu, its bottom line "Online Updater"'
 fi
 if wanted updates-finish; then
     python3 -I "$kit/test/cvp.py" "$out/tiny-old.cvp" test.tiny Tiny 0.1.0 9000
     python3 -I "$kit/test/cvp.py" "$out/tiny-new.cvp" test.tiny Tiny 0.1.1 12000 "$out/tiny-new.ok" TINY.CVP
     card "MS-DOS FAT16:MBRSPUD:fat16" "$out/tiny-old.cvp=/PLUGINS/TINY.CVP" "$out/tiny-new.cvp=/PLUGINS/TINY.CVP.PART" \
         "$out/tiny-new.ok=/PLUGINS/TINY.CVP.OK"
-    PC_CARD=$out/card-fat16.cdr PC_END=4000 run updates-finish "$kit/src" 'RESET: back to the menu, its bottom line "Updates"'
+    PC_CARD=$out/card-fat16.cdr PC_END=4000 run updates-finish "$kit/src" 'RESET: back to the menu, its bottom line "Online Updater"'
     o=$out/updates-finish
     "$kit/tools/cardcat.sh" "$out/card-fat16.cdr" /PLUGINS > "$o/plugins.txt"
     "$kit/tools/cardcat.sh" "$out/card-fat16.cdr" /PLUGINS/TINY.CVP "$o/TINY.CVP"

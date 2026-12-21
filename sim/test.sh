@@ -149,12 +149,12 @@ tree() {
 # Updates without the network, as test/run.sh's runs of the same names
 if wanted updates; then
     run updates-nocard "$kit/src" --ms 2000
-    expect 'RESET: back to the menu, its bottom line "Updates"'
+    expect 'RESET: back to the menu, its bottom line "Online Updater"'
     tree "$out/card"
     "$py" -I "$kit/test/cvp.py" "$out/card/PLUGINS/TINY.CVP" test.tiny Tiny 0.1.0 9000
     mkdir -p "$out/card/PLUGINS/ARCADE"
     run updates "$kit/src" --card "$out/card" --ms 3000
-    expect 'RESET: back to the menu, its bottom line "Updates"'
+    expect 'RESET: back to the menu, its bottom line "Online Updater"'
 fi
 if wanted updates-finish; then
     # an update the power cut halfway: the next start finishes it
@@ -163,7 +163,7 @@ if wanted updates-finish; then
     "$py" -I "$kit/test/cvp.py" "$out/card/PLUGINS/TINY.CVP.PART" test.tiny Tiny 0.1.1 12000 "$out/card/PLUGINS/TINY.CVP.OK" TINY.CVP
     cp "$out/card/PLUGINS/TINY.CVP.PART" "$out/tiny-new.cvp"
     run updates-finish "$kit/src" --card "$out/card" --ms 4000
-    expect 'RESET: back to the menu, its bottom line "Updates"'
+    expect 'RESET: back to the menu, its bottom line "Online Updater"'
     if [ -z "$skip" ]; then
         if cmp -s "$out/card/PLUGINS/TINY.CVP" "$out/tiny-new.cvp" && ! ls "$out/card/PLUGINS" | grep -q 'PART\|\.OK\|-NEW'; then
             echo "  the folder: the update was finished, and nothing is left over"

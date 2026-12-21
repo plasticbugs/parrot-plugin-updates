@@ -1,4 +1,4 @@
-// card.h -- the SD card for Updates: the plugins on it, read as the cart's
+// card.h -- the SD card for Online Updater: the plugins on it, read as the cart's
 // menu and the plugins site's Update page read them, and the safe way a
 // plugin is put in place.
 //
@@ -18,7 +18,7 @@
 //
 // At every moment the card holds a plugin the menu can run: the old T until
 // N-NEW.CVP is there, N-NEW.CVP until the new T has been read back. A cut
-// leaves T.OK, and Updates finishes the job when it starts next
+// leaves T.OK, and the app finishes the job when it starts next
 // (card_recover). A new plugin, with no T yet, is T.PART renamed to T.
 // SPDX-License-Identifier: MIT
 #pragma once

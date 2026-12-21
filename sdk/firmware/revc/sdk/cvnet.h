@@ -81,6 +81,16 @@ bool cvnet_adapter(void);
 // Its firmware version ("0.1.0"), "" with none.
 const char *cvnet_adapter_version(void);
 
+// For a diagnostic page: the adapter's link as cvnet.c has it.
+typedef struct {
+    uint32_t port;                      // cvnet_port_id(): 0 with no adapter's serial port, else changes at each mount
+    uint8_t state;                      // 0 none, 1 asking who it is (HELLO), 2 answered, 3 never answered (not one)
+    uint8_t hello_tries;                // HELLOs sent since it came
+    bool hello_v1;                      // it refused protocol 2's HELLO, so it was asked as protocol 1
+    uint16_t mounts, umounts;           // the adapter's serial port seen to come and go (TinyUSB's CDC callbacks)
+} cvnet_link_t;
+void cvnet_link(cvnet_link_t *l);
+
 enum {                                  // cvnet_wifi_t.state, as the adapter has it
     CVNET_WIFI_NONE = 0,                // no network saved
     CVNET_WIFI_JOINING = 1,

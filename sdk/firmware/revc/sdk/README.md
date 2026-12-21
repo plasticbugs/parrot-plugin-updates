@@ -233,8 +233,9 @@ for (;;) {
 `test/run.sh` tests the readers on the Mac, including keyboard and mouse
 reports, pad reports, MIDI in both directions, a MIDI device's
 descriptors, `cvinput.h`, `cvplayers.h`, and the timed MIDI queue
-(`test/cvmidiq_test.c`), `cvnet.c` against a fake adapter, and `cvpico.c`
-against fake drives.
+(`test/cvmidiq_test.c`), `cvnet.c` against a fake adapter, `cvpico.c`
+against fake drives, and TinyUSB's mass storage host with `cvusb_pico.c`
+against model drives (`test/msc_test.c`).
 
 ### Wi-Fi: `NET`
 
@@ -301,7 +302,16 @@ cvpico_words(cvpico_state());                       // plain words for the scree
 
 - Nothing else on the hub is written: a drive must be 2E8A:000F and its
   INFO_UF2.TXT must say RP2350 first, and `cvusb_pico.c` refuses writes to
-  any other drive as well. A USB stick isn't read by `cvpico.c` at all.
+  any other drive as well.
+- Only Raspberry Pi's bootloaders (2E8A:000F, 2E8A:0003) are set up as
+  drives at all (`tuh_msc_claim_cb()` in `cvusb_pico.c`). A USB stick or a
+  card reader is left alone, as without `PICO_UF2`. A hub's card reader
+  can stay "not ready" for ever, and while TinyUSB set one up it set up
+  nothing else on the hub (Online Updater 0.2.0: `tinyusb/VENDORED.md`).
+- `cvpico_usb_list()` lists every device the host has an address for, with
+  its VID:PID, its hub port and whether it is set up, and counts the drives
+  taken and left alone; `cvnet_link()` has the adapter's side (its port,
+  HELLO tries, protocol 1). Online Updater shows them on a hidden page.
 - An RP2040 Pico's bootloader (2E8A:0003) is left alone
   (`CVPICO_RP2040`).
 - Each block is checked to be a UF2 block for an RP2350 before it goes.

@@ -1403,8 +1403,59 @@ static void draw_bar(canvas_t *c) {
     if (w) canvas_fill(c, 8, 8 * 9 + 1, w, 6, C_LGREEN);
 }
 
+// ---- the USB page: key 9 from anywhere but the password (not in the help lines) -------------------
+// What the cart's USB host has, for finding out why an adapter or a Pico
+// isn't seen: each device with an address (red: not set up yet, so TinyUSB
+// enumerates nothing else till it is), the drives set up and left alone,
+// the adapter's serial port and HELLO, the Pico's state.
+static bool usbpage;
+
+static const char *pico_state_name(int s) {
+    static const char *const names[] = {"none", "checking", "ready", "not an RP2350", "RP2040",
+                                        "writing", "done", "lost", "failed"};
+    return s >= 0 && s < (int)(sizeof names / sizeof names[0]) ? names[s] : "?";
+}
+
+static void show_usb(void) {
+    blank(1, 21);
+    say(1, C_LYELLOW, C_BLACK, "USB devices");
+    say(2, C_GRAY, C_BLACK, "Addr VID:PID    Hub Port  Set up");
+    enum { DEVS = 11 };
+    cvpico_usbdev_t d[DEVS];
+    cvpico_usbinfo_t info;
+    const int n = cvpico_usb_list(d, DEVS, &info);
+    if (!n) say(3, C_LRED, C_BLACK, " none (no hub, or nothing set up yet)");
+    for (int i = 0; i < n; i++)
+        say(3 + i, d[i].mounted ? C_WHITE : C_LRED, C_BLACK, " %2u  %04X:%04X  %2u   %2u   %s", d[i].daddr, d[i].vid,
+            d[i].pid, d[i].hub, d[i].port, d[i].mounted ? "yes" : "NO");
+    say(14, C_WHITE, C_BLACK, "Drives: %lu set up, %lu gone", (unsigned long)info.msc_mounts,
+        (unsigned long)info.msc_umounts);
+    if (info.msc_refused)
+        say(15, C_WHITE, C_BLACK, "Left alone: %lu, last %04X:%04X", (unsigned long)info.msc_refused, info.refused_vid,
+            info.refused_pid);
+    else
+        say(15, C_WHITE, C_BLACK, "Left alone: none");
+    cvnet_link_t l;
+    cvnet_link(&l);
+    static const char *const states[] = {"none", "asking", "answered", "no answer"};
+    say(16, C_WHITE, C_BLACK, "Adapter: %s, HELLO %u%s", states[l.state & 3], l.hello_tries,
+        l.hello_v1 ? ", protocol 1" : "");
+    say(17, C_WHITE, C_BLACK, "Its port: came %u, went %u, now %lu", l.mounts, l.umounts, (unsigned long)l.port);
+    if (cvnet_adapter())
+        say(18, C_WHITE, C_BLACK, "Parrot Wi-Fi %s, protocol %d, 0x%04X", cvnet_adapter_version(), cvnet_adapter_protocol(),
+            cvnet_adapter_features());
+    say(19, C_WHITE, C_BLACK, "Pico: %s   USB task: %lu us", pico_state_name(cvpico_state()),
+        (unsigned long)cvusb_task_max_us());
+}
+
 // ---- the screen, as the mode has it -----------------------------------------------------------------
 static void show(void) {
+    if (usbpage) {
+        show_usb();
+        wrap2(20, status_ink, status);
+        say(22, C_GRAY, C_BLACK, "%s", "9: back");
+        return;
+    }
     if (mode == M_WIFI || mode == M_JOINING) {
         show_wifi();
     } else if (mode == M_PASSWORD) {
@@ -1475,6 +1526,14 @@ static void event(ev_t e) {
         if (e.key >= '0' && e.key <= '9') e = (ev_t){EV_KEY, e.key - '0'};
         else if (e.key == '*') e = (ev_t){EV_KEY, CVIN_STAR};
         else if (e.key == '#') e = (ev_t){EV_KEY, CVIN_HASH};
+    }
+    if (usbpage) {                      // (the mode goes on underneath)
+        if ((e.kind == EV_KEY && (e.key == 9 || e.key == 0)) || e.kind == EV_ESC) usbpage = false;
+        return;
+    }
+    if (e.kind == EV_KEY && e.key == 9) {
+        usbpage = true;
+        return;
     }
     if (mode == M_WIFI) {
         wifi_event(&e);
@@ -1672,8 +1731,8 @@ static void draw(canvas_t *c, bool all, void *ctx) {
             cvfont_char(c, 8 + CVFONT_W * i, 8 * r, s[i], hi ? paper[r] : ink[r], hi ? ink[r] : paper[r]);
         }
     }
-    if (mode == M_SETUP && qr.size) draw_qr(c);
-    if (mode == M_PICO && pk.phase == PK_WRITE) draw_bar(c);
+    if (!usbpage && mode == M_SETUP && qr.size) draw_qr(c);
+    if (!usbpage && mode == M_PICO && pk.phase == PK_WRITE) draw_bar(c);
 }
 
 int main(void) {

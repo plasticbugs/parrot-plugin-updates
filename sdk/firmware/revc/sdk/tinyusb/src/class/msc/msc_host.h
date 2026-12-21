@@ -22,6 +22,12 @@ extern "C" {
   #define CFG_TUH_MSC_MAXLUN 4
 #endif
 
+// cvcart: TEST UNIT READY tries while a drive is set up. A drive still not ready then (a card reader with no
+// card in it) is left unmounted, and the enumeration goes on to the other devices.
+#ifndef CFG_TUH_MSC_TUR_TRIES
+  #define CFG_TUH_MSC_TUR_TRIES 20
+#endif
+
 typedef struct {
   const msc_cbw_t *cbw;       // SCSI command
   const msc_csw_t *csw;       // SCSI status
@@ -118,6 +124,10 @@ void tuh_msc_mount_cb(uint8_t dev_addr);
 
 // Invoked when a device with MassStorage interface is unmounted
 void tuh_msc_umount_cb(uint8_t dev_addr);
+
+// cvcart: Invoked when a MassStorage interface is found, before it is opened: false leaves the drive alone, as if
+// there were no MSC host (its device is still enumerated, without it). The default takes every drive.
+bool tuh_msc_claim_cb(uint8_t dev_addr, const tusb_desc_interface_t *desc_itf);
 
 //--------------------------------------------------------------------+
 // Internal Class Driver API

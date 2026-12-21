@@ -6,12 +6,21 @@
 //
 // Writes go only to Raspberry Pi's RP2350 bootloader (2E8A:000F): any
 // other drive's write is refused here, whatever cvpico.c asks.
+//
+// TinyUSB takes only Raspberry Pi's bootloaders (tuh_msc_claim_cb below):
+// any other drive is left alone, as with no mass storage host. A hub's
+// card reader answered TEST UNIT READY with "not ready" for ever, and
+// while TinyUSB set it up it enumerated nothing else: Online Updater 0.2.0
+// found neither the Wi-Fi adapter nor the Pico's bootloader on an Anker
+// hub with an SD slot (sdk/tinyusb/VENDORED.md).
 #include <string.h>
 
 #include "hardware/sync.h"
+#include "pico/time.h"
 #include "tusb.h"
 
 #include "cvusb.h"
+#include "cvpico.h"
 #include "cvpico_pvt.h"
 
 #if !CVUSB_PICO_UF2
@@ -27,6 +36,9 @@ static struct {
     uint32_t blocks;
 } dev[DEVS];
 static uint32_t mounts;
+static uint32_t umounts;                // drives gone (cvpico_usb_list)
+static uint32_t refused;                // drives left alone
+static uint16_t refused_vid, refused_pid;
 
 // the transfer the loop asked for
 static struct {
@@ -46,6 +58,18 @@ static int slot_of(uint8_t daddr) {
 }
 
 // TinyUSB's callbacks (the timer's interrupt)
+// a drive found: only a Raspberry Pi bootloader's is set up (cvpico.c uses no other)
+bool tuh_msc_claim_cb(uint8_t daddr, const tusb_desc_interface_t *itf) {
+    (void)itf;
+    uint16_t vid = 0, pid = 0;
+    tuh_vid_pid_get(daddr, &vid, &pid);
+    if (vid == CVPICO_VID && (pid == CVPICO_PID_RP2350 || pid == CVPICO_PID_RP2040)) return true;
+    refused++;
+    refused_vid = vid;
+    refused_pid = pid;
+    return false;
+}
+
 void tuh_msc_mount_cb(uint8_t daddr) {
     const int i = slot_of(0);
     if (i < 0) return;
@@ -62,6 +86,7 @@ void tuh_msc_mount_cb(uint8_t daddr) {
 void tuh_msc_umount_cb(uint8_t daddr) {
     const int i = slot_of(daddr);
     if (i < 0) return;
+    umounts++;
     memset(&dev[i], 0, sizeof dev[i]);
     if ((x.want || x.running) && x.daddr == daddr) {
         x.want = 0;
@@ -77,7 +102,36 @@ static bool xfer_cb(uint8_t daddr, const tuh_msc_complete_data_t *d) {
     return true;
 }
 
+// what the host has, every 100 ms, for cvpico_usb_list(): every device
+// with an address, hubs too
+#define SNAP_MAX (CFG_TUH_DEVICE_MAX + CFG_TUH_HUB)
+static cvpico_usbdev_t snap[SNAP_MAX];
+static int nsnap;
+static uint32_t snap_at;
+
+static void snapshot(void) {
+    const uint32_t t = time_us_32();
+    if (t - snap_at < 100000u) return;
+    snap_at = t;
+    int k = 0;
+    for (uint8_t a = 1; a <= SNAP_MAX; a++) {
+        uint16_t vid, pid;
+        if (!tuh_vid_pid_get(a, &vid, &pid)) continue;
+        tuh_bus_info_t b;
+        tuh_bus_info_get(a, &b);
+        snap[k].daddr = a;
+        snap[k].hub = b.hub_addr;
+        snap[k].port = b.hub_port;
+        snap[k].mounted = tuh_mounted(a);
+        snap[k].vid = vid;
+        snap[k].pid = pid;
+        k++;
+    }
+    nsnap = k;
+}
+
 void cvusb_pico_pump(void) {
+    snapshot();
     if (!x.want) return;
     const int i = slot_of(x.daddr);
     if (x.daddr == 0 || i < 0 || !tuh_msc_mounted(x.daddr)) {
@@ -145,3 +199,18 @@ bool cvpico_port_write(uint32_t id, uint32_t lba, const uint8_t *buf, uint16_t c
 }
 
 int cvpico_port_done(void) { return x.done; }
+
+int cvpico_usb_list(cvpico_usbdev_t *d, int max, cvpico_usbinfo_t *info) {
+    const uint32_t irq = save_and_disable_interrupts();
+    int k = 0;
+    for (; k < nsnap && k < max; k++) d[k] = snap[k];
+    if (info) {
+        info->msc_mounts = mounts;
+        info->msc_umounts = umounts;
+        info->msc_refused = refused;
+        info->refused_vid = refused_vid;
+        info->refused_pid = refused_pid;
+    }
+    restore_interrupts(irq);
+    return k;
+}

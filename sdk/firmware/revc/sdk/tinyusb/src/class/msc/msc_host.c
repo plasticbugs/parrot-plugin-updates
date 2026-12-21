@@ -72,6 +72,7 @@ typedef struct {
 
 static msch_interface_t _msch_itf[CFG_TUH_DEVICE_MAX];
 static uint8_t _msch_tagid[CFG_TUH_DEVICE_MAX]; // bumped per open and close
+static uint8_t _msch_tur_tries[CFG_TUH_DEVICE_MAX]; // cvcart: TEST UNIT READY tries in the set-up
 CFG_TUH_MEM_SECTION static msch_epbuf_t _msch_epbuf[CFG_TUH_DEVICE_MAX];
 
 TU_ATTR_ALWAYS_INLINE static inline msch_interface_t* get_itf(uint8_t daddr) {
@@ -119,6 +120,13 @@ TU_ATTR_WEAK void tuh_msc_mount_cb(uint8_t dev_addr) {
 
 TU_ATTR_WEAK void tuh_msc_umount_cb(uint8_t dev_addr) {
   (void) dev_addr;
+}
+
+// cvcart
+TU_ATTR_WEAK bool tuh_msc_claim_cb(uint8_t dev_addr, const tusb_desc_interface_t *desc_itf) {
+  (void) dev_addr;
+  (void) desc_itf;
+  return true;
 }
 
 //--------------------------------------------------------------------+
@@ -548,6 +556,9 @@ uint16_t msch_open(uint8_t rhport, uint8_t dev_addr, const tusb_desc_interface_t
               tu_desc_len(desc_itf) >= sizeof(tusb_desc_interface_t), 0);
   TU_VERIFY(MSC_SUBCLASS_SCSI == desc_itf->bInterfaceSubClass && MSC_PROTOCOL_BOT == desc_itf->bInterfaceProtocol, 0);
   TU_VERIFY(2 == desc_itf->bNumEndpoints, 0);
+  // cvcart: only a drive the application wants. An empty card reader (a dock's) never got past TEST UNIT READY,
+  // and while it was set up usbh held every other device's attach (sdk/tinyusb/VENDORED.md).
+  TU_VERIFY(tuh_msc_claim_cb(dev_addr, desc_itf), 0);
 
   // one bulk IN and one bulk OUT, validated before either is opened. A descriptor longer than defined is valid and
   // its extra bytes are skipped (USB 2.0 9.5), so walk by bLength within max_len.
@@ -640,6 +651,7 @@ static void config_get_maxlun_complete(tuh_xfer_t* xfer) {
   // TODO multiple LUN support
   TU_LOG_DRV("SCSI Test Unit Ready\r\n");
   uint8_t const lun = 0;
+  _msch_tur_tries[daddr - 1] = 1; // cvcart
   if (!tuh_msc_test_unit_ready(daddr, lun, config_test_unit_ready_complete, 0)) {
     config_abort(daddr);
   }
@@ -659,7 +671,12 @@ static bool config_test_unit_ready_complete(uint8_t dev_addr, tuh_msc_complete_d
   } else {
     // Note: During enumeration, some device fails Test Unit Ready and require a few retries
     // with Request Sense to start working !!
-    // TODO limit number of retries
+    // cvcart: at most CFG_TUH_MSC_TUR_TRIES of them. A card reader with no card answers NOT READY for ever, and
+    // usbh enumerates nothing else till this set-up ends: give up, leave it unmounted, let the enumeration go on.
+    if (_msch_tur_tries[dev_addr - 1] >= CFG_TUH_MSC_TUR_TRIES) {
+      config_abort(dev_addr);
+      return true;
+    }
     TU_LOG_DRV("SCSI Request Sense\r\n");
     submitted = tuh_msc_request_sense(dev_addr, cbw->lun, enum_buf, config_request_sense_complete, 0);
   }
@@ -674,6 +691,7 @@ static bool config_request_sense_complete(uint8_t dev_addr, tuh_msc_complete_dat
   msc_cbw_t const* cbw = cb_data->cbw;
   msc_csw_t const* csw = cb_data->csw;
 
+  _msch_tur_tries[dev_addr - 1]++; // cvcart
   if (csw->status != 0 || !tuh_msc_test_unit_ready(dev_addr, cbw->lun, config_test_unit_ready_complete, 0)) {
     config_abort(dev_addr);
   }

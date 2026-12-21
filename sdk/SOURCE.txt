@@ -1,3 +1,17 @@
+commit b53e2c50d4b221c508375ccd6735ceef9618acc1
+date   2026-12-20T23:57:09-08:00
+about  SDK PICO_UF2: set up only Raspberry Pi's bootloader drives
+copied 2026-12-21T07:59:05Z by hand: the commit's diff applied to the copy below
+
+b53e2c5 is the cart's branch picosetup, 95f7db9 and one commit: TinyUSB's
+mass storage host takes a drive only if tuh_msc_claim_cb() says so
+(cvusb_pico.c: 2E8A:000F and 2E8A:0003) and tries TEST UNIT READY at most
+20 times while it sets one up (tinyusb/src/class/msc/msc_host.c/.h,
+tinyusb/VENDORED.md); cvpico_usb_list() and cvnet_link() for a diagnostic
+page (cvpico.h, cvusb_pico.c, cvnet.c/.h); test/msc_test.c with
+test/mscstub/, test/cvnet_test.c and test/run.sh. The README's two
+paragraphs were put in by hand (the kit's README differs there).
+
 commit 95f7db9578a4a6ab3836985baec1f3d6e2da7052
 date   2026-12-20T22:40:49-08:00
 about  SDK: PICO_UF2, a Pico 2's firmware from the cart; cvnet protocol 2

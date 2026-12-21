@@ -38,7 +38,7 @@ cvfont_use(updates)                  # the 6x8 font with lower case: 40 columns
 
 # The plugin (docs/plugin-rules.md): the ID is yours for good; the version
 # is the release's tag without its v.
-cvcart_plugin(updates ID parrotcart.updates NAME "Online Updater" VERSION 0.2.0 BY "Parrot Cart"
+cvcart_plugin(updates ID parrotcart.updates NAME "Online Updater" VERSION 0.2.1 BY "Parrot Cart"
               ICON src/icon.txt README CART-README.md FILE UPDATES.CVP)
 
 # The Parrot Wi-Fi adapter's firmware travels at the end of UPDATES.CVP, so a

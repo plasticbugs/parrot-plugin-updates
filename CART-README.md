@@ -68,7 +68,8 @@ back.
 - The adapter's firmware, Parrot Wi-Fi 0.2.0, is inside UPDATES.CVP.
   That makes the file about 1.1 MB.
 - Online Updater only writes to a Pico waiting for firmware. A USB stick
-  on the hub is never touched.
+  or a card reader on the hub is never touched.
+- Key 9 shows what the cart sees on the USB hub. 9 again goes back.
 
 ## Credits
 

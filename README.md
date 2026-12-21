@@ -68,7 +68,8 @@ back.
 - The adapter's firmware, Parrot Wi-Fi 0.2.0, is inside UPDATES.CVP.
   That makes the file about 1.1 MB.
 - Online Updater only writes to a Pico waiting for firmware. A USB stick
-  on the hub is never touched.
+  or a card reader on the hub is never touched.
+- Key 9 shows what the cart sees on the USB hub. 9 again goes back.
 
 ## Credits
 
@@ -129,12 +130,20 @@ stays where the old plugin is.
 
 Setting up a Pico: the SDK's `cvpico.h` (`PICO_UF2`) finds a Pico in its
 USB bootloader (2E8A:000F, and its `INFO_UF2.TXT` says RP2350) and
-writes UF2 blocks to it. Nothing else on the hub is ever written to. The
+writes UF2 blocks to it. Nothing else on the hub is ever written to, and
+only Raspberry Pi's bootloaders are set up as drives at all: a hub's card
+reader can stay "not ready" for ever, and the cart's USB sets up one
+device at a time, so 0.2.0 found nothing after one (fixed in 0.2.1). The
 app finds its own file on the card, checks the firmware's SHA-256, then
 writes it with a progress bar. A Parrot Wi-Fi with BOOTSEL (0.2.0 and
 up) restarts into its bootloader when asked. Older ones need the button.
 Wi-Fi setup by phone is the adapter's own network and page. The app
 shows its name, password and a QR code (`src/qr.c`) and follows along.
+
+Key 9 opens a page that isn't in the help lines: each USB device with an
+address (VID:PID, hub and port, set up or not), the drives set up and
+left alone, the adapter's serial port and HELLO, and the Pico's state
+(`cvpico_usb_list()`, `cvnet_link()`).
 
 A download goes into `NAME.CVP.PART` and is checked against the
 registry's size and SHA-256. Then a small mark file, `NAME.CVP.OK`, says

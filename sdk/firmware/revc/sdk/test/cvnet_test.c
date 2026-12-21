@@ -472,8 +472,18 @@ static void test_protocol2(void) {
     plug(true);
     run(50);
     CHECK(cvnet_adapter() && cvnet_adapter_protocol() == 1 && cvnet_adapter_features() == 0);
+    cvnet_link_t l;
+    cvnet_link(&l);                           // the diagnostic page's view: answered, after the fallback
+    CHECK(l.port && l.state == 2 && l.hello_v1 && l.hello_tries >= 2);
     CHECK(cvnet_setup_start() == CVNET_E_OLD && cvnet_bootsel() == CVNET_E_OLD);
     CHECK(setups == 0 && bootsels == 0);
+
+    plug(false);
+    run(5);
+    cvnet_link(&l);
+    CHECK(!l.port && l.state == 0 && l.mounts >= 2 && l.umounts == l.mounts);
+    plug(true);
+    run(50);
 
     // a new one
     proto = 2;

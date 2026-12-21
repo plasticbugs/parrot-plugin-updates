@@ -140,6 +140,7 @@
 #include "cvusb.h"
 #include "cvusb_midi.h"
 #include "cvnet_pvt.h"
+#include "cvpico.h"
 #include "cvpico_pvt.h"
 #if CVUSB_MIDI_TIMED
 #include "cvmidiq.h"
@@ -469,8 +470,12 @@ bool cvnet_port_write(const uint8_t *buf, uint32_t n) {
 //                    start; wrong: a 2E8A:000F drive whose INFO_UF2.TXT
 //                    doesn't say RP2350; rp2040: an older Pico's bootloader
 //                    (2E8A:0003)
-//   PC_STICK=1       a USB stick too (0781:5583). A write to it fails the run;
-//                    the log's last lines say how often it was read and written
+//   PC_STICK=1       a USB stick too (0781:5583). As on the cart (cvusb_pico.c's
+//                    tuh_msc_claim_cb), only Raspberry Pi's bootloaders are set
+//                    up as drives: the stick is left alone, never listed to
+//                    cvpico.c, and counted as refused. A write to it fails the
+//                    run; the log's last lines say how often it was read and
+//                    written
 //   pico=... stick=...   the script's words for the same, and off
 // The bootloader takes a UF2 block written to any sector, as the RP2350's
 // does, a millisecond a block. When it has every block of the image (their
@@ -490,8 +495,9 @@ static struct {
     uint32_t got, need;                 // the image's blocks taken, of its numBlocks
     uint8_t seen[1024];                 // which (up to 8192 blocks)
 } drv[DRV_N];
-static uint32_t drv_mounts;
+static uint32_t drv_mounts, drv_umounts, drv_refused;
 static FILE *pico_out;
+static bool drv_taken(int d) { return drv[d].vid == 0x2E8A && (drv[d].pid == 0x000F || drv[d].pid == 0x0003); }
 static struct { bool on; int d; bool write; uint32_t lba; uint8_t *buf; uint16_t count; uint64_t due; int8_t result; } xfer;
 #define DRV_BLOCKS 262144u              // 128 MB, as the RP2350's bootloader says
 #define FAT_ROOT (1 + 2 * 0x81)
@@ -500,6 +506,7 @@ static struct { bool on; int d; bool write; uint32_t lba; uint8_t *buf; uint16_t
 static void drv_out(int d, const char *why) {
     if (!drv[d].in) return;
     drv[d].in = false;
+    if (drv_taken(d)) drv_umounts++;
     if (xfer.on && xfer.d == d) xfer.on = false, xfer.result = -1;
     if (d == DRV_PICO && pico_out) { fclose(pico_out); pico_out = NULL; }
     logline("pico: %s", why);
@@ -534,7 +541,8 @@ static void stick_plug(bool in) {
     drv[DRV_STICK].info = "";
     drv[DRV_STICK].reads = r;
     drv[DRV_STICK].writes = w;
-    logline("pico: a USB stick plugged in");
+    drv_refused++;
+    logline("pico: a USB stick plugged in (left alone: not a Raspberry Pi bootloader)");
 }
 
 static void drives_start(void) {
@@ -591,7 +599,20 @@ int cvpico_port_list(cvpico_dev_t *devs, int max) {
     drives_start();
     int k = 0;
     for (int d = 0; d < DRV_N && k < max; d++)
-        if (drv[d].in) devs[k++] = (cvpico_dev_t){drv[d].id, drv[d].vid, drv[d].pid, DRV_BLOCKS};
+        if (drv[d].in && drv_taken(d)) devs[k++] = (cvpico_dev_t){drv[d].id, drv[d].vid, drv[d].pid, DRV_BLOCKS};
+    return k;
+}
+
+// the diagnostic page's list: a hub (9) with the drives on ports 1 and 2 and the adapter on 3
+int cvpico_usb_list(cvpico_usbdev_t *d, int max, cvpico_usbinfo_t *info) {
+    drives_start();
+    int k = 0;
+    if (k < max) d[k++] = (cvpico_usbdev_t){9, 0, 0, 1, 0x05E3, 0x0610};
+    for (int i = 0; i < DRV_N && k < max; i++)
+        if (drv[i].in) d[k++] = (cvpico_usbdev_t){(uint8_t)(1 + i), 9, (uint8_t)(1 + i), 1, drv[i].vid, drv[i].pid};
+    if (net_id && k < max) d[k++] = (cvpico_usbdev_t){3, 9, 3, 1, 0x2E8A, 0x10FF};
+    if (info) *info = (cvpico_usbinfo_t){drv_mounts - drv_refused, drv_umounts, drv_refused,
+                                         drv_refused ? 0x0781 : 0, drv_refused ? 0x5583 : 0};
     return k;
 }
 

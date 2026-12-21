@@ -19,7 +19,14 @@
 #      bootloader written whole, a stick never touched, an RP2040 and a
 #      drive whose INFO_UF2.TXT isn't an RP2350's left alone, the cable
 #      pulled halfway, the last block held back, a block that isn't UF2
-# The parts that need the cart (TinyUSB, the timer, the port's choice) are
+#   6. msc_test: TinyUSB's mass storage host (sdk/tinyusb) and cvusb_pico.c
+#      against model drives, with usbh's one-at-a-time enumeration: a hub's
+#      card reader never ready on LUN 0 left alone, so the Pico and the
+#      adapter after it are enumerated (its set-up never ended before, and
+#      held up every device after it), a USB stick left alone, Raspberry
+#      Pi's bootloaders set up, a drive never ready given up on, the
+#      diagnostic list of devices
+# The parts that need the cart (the rest of TinyUSB, the timer, the port's choice) are
 # tried on the console with ../../featuretest. Output in $TMPDIR/sdk-test.
 set -e
 here=$(cd "$(dirname "$0")/.." && pwd)
@@ -46,4 +53,8 @@ cc -O1 -std=c11 -Wall -Wextra -Wno-missing-field-initializers -fsanitize=address
 cc -O1 -std=c11 -Wall -Wextra -Wno-missing-field-initializers -fsanitize=address,undefined -fno-sanitize-recover=all \
     -I. -Itest/stub test/cvpico_test.c cvpico.c -o "$out/cvpico_test"
 "$out/cvpico_test"
+cc -O1 -std=c11 -Wall -Wextra -Wno-missing-field-initializers -fsanitize=address,undefined -fno-sanitize-recover=all \
+    -DCVUSB_PICO_UF2=1 -Itest/mscstub -Itinyusb/src -I. -Itest/stub test/msc_test.c tinyusb/src/class/msc/msc_host.c \
+    cvusb_pico.c -o "$out/msc_test"
+"$out/msc_test"
 echo "sdk: all checks passed"

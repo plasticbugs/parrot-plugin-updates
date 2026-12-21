@@ -558,9 +558,13 @@ static void lost(void) {
     n.asked_at = 0;
 }
 
+static uint16_t link_mounts, link_umounts;          // (cvnet_link)
+
 void cvnet_poll(void) {
     const uint32_t port = cvnet_port_id();
     if (port != n.port) {                               // plugged in, out, or another one
+        if (n.port) link_umounts++;
+        if (port) link_mounts++;
         lost();
         n.port = port;
         if (port) {
@@ -625,6 +629,15 @@ void cvnet_poll(void) {
 }
 
 bool cvnet_adapter(void) { return n.port && n.adapter == A_READY; }
+
+void cvnet_link(cvnet_link_t *l) {
+    l->port = cvnet_port_id();
+    l->state = n.port ? (uint8_t)n.adapter : 0;
+    l->hello_tries = n.hello_tries;
+    l->hello_v1 = n.hello_v1;
+    l->mounts = link_mounts;
+    l->umounts = link_umounts;
+}
 
 const char *cvnet_adapter_version(void) { return cvnet_adapter() ? n.version : ""; }
 

@@ -12,8 +12,9 @@
 // Safety: this writes to nothing else. A drive must be 2E8A:000F AND its
 // INFO_UF2.TXT must say RP2350 before a single sector goes to it; the USB
 // side (cvusb_pico.c) refuses writes to any other device too. A USB stick
-// on the hub is never read or written by cvpico (TinyUSB only asks it its
-// size when it is plugged in, as it does for any drive).
+// or a card reader on the hub isn't even set up: TinyUSB takes only
+// Raspberry Pi's bootloaders (2E8A:000F and 2E8A:0003) and leaves any other
+// drive alone, as a plugin without PICO_UF2 does.
 //
 // A plugin turns it on in its CMakeLists.txt:
 //
@@ -82,6 +83,25 @@ void cvpico_again(void);
 
 // Plain words for a state, for the screen (under 80 characters).
 const char *cvpico_words(int state);
+
+// ---- for a diagnostic page -------------------------------------------------------------
+// What the USB host has: every device with an address (hubs too), as seen
+// in the last 100 ms. A device with an address that stays unmounted is
+// stuck in its set-up, and TinyUSB enumerates nothing else till it ends.
+typedef struct {
+    uint8_t daddr;                      // its address (hubs from 9)
+    uint8_t hub, port;                  // the hub's address and the port it's on (0, 0: the cart's own)
+    uint8_t mounted;                    // set up
+    uint16_t vid, pid;
+} cvpico_usbdev_t;
+typedef struct {
+    uint32_t msc_mounts;                // drives set up (only Raspberry Pi's bootloaders are)
+    uint32_t msc_umounts;               // ...and gone
+    uint32_t msc_refused;               // drives left alone (any other: a card reader, a USB stick)
+    uint16_t refused_vid, refused_pid;  // the last of them
+} cvpico_usbinfo_t;
+// The devices (at most max) into d: how many. info (or NULL): the counts.
+int cvpico_usb_list(cvpico_usbdev_t *d, int max, cvpico_usbinfo_t *info);
 
 #ifdef __cplusplus
 }

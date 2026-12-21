@@ -337,7 +337,9 @@ b2b_fails() {
 #                   and checked, its mark written, the old plugin still
 #                   there): the next start finishes it, with no network
 #   updates-drives  a 2E8A:000F drive that isn't a Pico 2, and a USB stick:
-#                   neither is written to (test/e2e has the Pico's own tests)
+#                   neither is written to, and the stick isn't even set up
+#                   as a drive (test/e2e has the Pico's own tests, and key
+#                   9's USB page)
 #   qr              the Wi-Fi setup's QR codes, read back by macOS (test/qr)
 #   reg             where a new plugin goes: registry.json's card_folders, or
 #                   the table built in; updates stay where they are (test/reg)

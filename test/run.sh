@@ -77,7 +77,7 @@ fi
 # that need it.
 run() {
     run_one "$@"
-    unset PC_SCRIPT PC_END PC_CARD PC_OPEN PC_ID PC_NO_PSRAM PC_NO_LAUNCH PC_LIGHT_OFF PC_BACK_TO_BACK PC_B2B_T PC_B2B_PSG PC_NEED0 PC_NEED1 PC_NEED2 PC_NEED3 PC_MAME_SECONDS PC_CLASH_OK
+    unset PC_SCRIPT PC_END PC_CARD PC_OPEN PC_ID PC_NO_PSRAM PC_NO_LAUNCH PC_LIGHT_OFF PC_BACK_TO_BACK PC_B2B_T PC_B2B_PSG PC_NEED0 PC_NEED1 PC_NEED2 PC_NEED3 PC_MAME_SECONDS PC_CLASH_OK PC_PICO PC_STICK PC_NET_AFTER
 }
 
 run_one() {
@@ -336,6 +336,11 @@ b2b_fails() {
 #   updates-finish  an update the power cut halfway (the new file downloaded
 #                   and checked, its mark written, the old plugin still
 #                   there): the next start finishes it, with no network
+#   updates-drives  a 2E8A:000F drive that isn't a Pico 2, and a USB stick:
+#                   neither is written to (test/e2e has the Pico's own tests)
+#   qr              the Wi-Fi setup's QR codes, read back by macOS (test/qr)
+#   reg             where a new plugin goes: registry.json's card_folders, or
+#                   the table built in; updates stay where they are (test/reg)
 if wanted updates; then
     PC_END=2000 run updates-nocard "$kit/src" 'RESET: back to the menu, its bottom line "Online Updater"'
     python3 -I "$kit/test/cvp.py" "$out/tiny.cvp" test.tiny Tiny 0.1.0 9000
@@ -356,6 +361,20 @@ if wanted updates-finish; then
     else
         echo "  FAIL: the update wasn't finished:"; sed 's/^/    /' "$o/plugins.txt"; status=1
     fi
+fi
+if wanted updates-drives; then
+    PC_PICO=wrong PC_STICK=1 PC_END=3000 run updates-drives "$kit/src" 'pico: a drive 2E8A:000F that isn.t a Pico 2 plugged in' \
+        'the USB stick was read 0 times and written 0 times' '!a write to' '!the bootloader has'
+fi
+if wanted reg; then
+    echo "reg"
+    sh "$kit/test/reg/run.sh" > "$out/reg.txt" 2>&1 || status=1
+    sed 's/^/  /' "$out/reg.txt"
+fi
+if wanted qr; then
+    echo "qr"
+    sh "$kit/test/qr/run.sh" > "$out/qr.txt" 2>&1 || status=1
+    sed 's/^/  /' "$out/qr.txt"
 fi
 # ---- the examples ----
 # (left out with examples/: tools/new-plugin.py --examples keeps them)

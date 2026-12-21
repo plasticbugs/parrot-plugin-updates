@@ -28,6 +28,11 @@
 
 enum { T_HELLO = 1, T_STATUS, T_SCAN, T_JOIN, T_FORGET, T_GET, T_ACK, T_CANCEL };
 enum { R_HELLO = 0x81, R_STATUS, R_SCAN, R_JOIN, R_FORGET, R_HEAD, R_DATA, R_END, R_EVENT = 0xC2, R_ERROR = 0xFF };
+// protocol 2 (PROTOCOL.md "Protocol 2", "Setup", "BOOTSEL")
+enum { T_SETUP = 0x09, T_SETUP_STOP = 0x0A, T_BOOTSEL = 0x0B };
+enum { R_SETUP = 0x89, R_SETUP_STOP = 0x8A, R_BOOTSEL = 0x8B, R_SETUP_EVENT = 0xC3 };
+#define PROTOCOL    2                   // the newest cvnet.c speaks
+#define E_PAYLOAD   2                   // ERROR's bad payload
 
 // the times, in microseconds
 #define HELLO_EVERY   500000u           // HELLO again, until it answers
@@ -37,6 +42,7 @@ enum { R_HELLO = 0x81, R_STATUS, R_SCAN, R_JOIN, R_FORGET, R_HEAD, R_DATA, R_END
 #define SCAN_MAX      15000000u
 #define JOIN_MAX      45000000u
 #define FORGET_MAX    5000000u
+#define SETUP_MAX     10000000u
 #define GET_IDLE_MAX  45000000u         // a fetch with nothing coming (the adapter's own limit is 30 s)
 
 // ---- SHA-256 ------------------------------------------------------------------------------
@@ -156,6 +162,10 @@ static struct {
     uint8_t hello_tries, hello_tag, status_tag, next_tag;
     uint32_t hello_at, status_at, heard_at, asked_at;   // asked_at: 0 when nothing is owed
     char version[17];
+    uint8_t protocol;                   // the adapter's: 1 or 2
+    bool hello_v1;                      // it said bad payload to HELLO [2]: an empty HELLO now
+    uint16_t features;
+    cvnet_setup_t setup;
     cvnet_wifi_t wifi;
     // the frame coming in: in_have bytes of it, from its SOF
     uint16_t in_have;
@@ -373,15 +383,53 @@ static void check_file(void) {
 }
 #endif
 
+// SETUP's reply and the SETUP event
+static void setup_reply(const uint8_t *p, int left) {
+    if (left < 4) return;
+    int at = 1, used;
+    if (!(used = get_str(p + at, left - at, n.setup.network, 32))) return;
+    at += used;
+    if (!(used = get_str(p + at, left - at, n.setup.password, 12))) return;
+    at += used;
+    get_str(p + at, left - at, n.setup.page, 23);
+}
+
+static void setup_event(const uint8_t *p, int left) {
+    if (left < 4) return;
+    n.setup.phase = p[0];
+    n.setup.why = p[1];
+    n.setup.phones = p[2];
+    if (p[3]) get_str(p + 3, left - 3, n.setup.ssid, 32);
+    if (p[0] == CVNET_SETUP_OFF) {
+        n.setup.network[0] = 0;
+        n.setup.password[0] = 0;
+    }
+}
+
 static void got_frame(uint8_t type, uint8_t tag, const uint8_t *p, uint16_t len) {
     n.heard_at = now();
     n.asked_at = 0;
     if (type == R_EVENT) { status_block(p, len); return; }
+    if (type == R_SETUP_EVENT) { setup_event(p, len); return; }
     if (type == R_HELLO && tag == n.hello_tag && n.adapter == A_HELLO) {
-        if (len < 6 || p[0] != 'P' || p[1] != 'W' || p[2] != 1) return;
-        get_str(p + 5, len - 5, n.version, 16);
+        if (len < 6 || p[0] != 'P' || p[1] != 'W' || p[2] < 1 || p[2] > PROTOCOL) return;
+        const int used = get_str(p + 5, len - 5, n.version, 16);
+        n.protocol = p[2];
+        n.features = 0;
+        if (used && 5 + used < len) {                   // the board, then (protocol 2) the features
+            const int board = 1 + p[5 + used];
+            if (p[2] >= 2 && 5 + used + board + 2 <= len) n.features = get16(p + 5 + used + board);
+        }
         n.adapter = A_READY;
         n.status_at = now() - STATUS_EVERY;     // its status, next
+        return;
+    }
+    if (type == R_ERROR && tag == n.hello_tag && n.adapter == A_HELLO) {
+        // HELLO [2] to a protocol 1 adapter: ask as protocol 1 does, at once
+        if (len >= 2 && p[0] == E_PAYLOAD && p[1] == T_HELLO && !n.hello_v1) {
+            n.hello_v1 = true;
+            n.hello_at = now() - HELLO_EVERY;
+        }
         return;
     }
     if (type == R_STATUS && tag == n.status_tag) {
@@ -432,6 +480,20 @@ static void got_frame(uint8_t type, uint8_t tag, const uint8_t *p, uint16_t len)
         { got_data(p, len); return; }
     case R_END:
         { got_end(p, len); return; }
+    case R_SETUP:
+        if (n.job.kind != CVNET_JOB_SETUP || len < 1) { finish(CVNET_E_ADAPTER); return; }
+        if (p[0] == 0) {
+            setup_reply(p, len);
+            if (n.setup.phase == CVNET_SETUP_OFF) n.setup.phase = CVNET_SETUP_WAITING;
+        }
+        { finish(p[0] == 0 ? CVNET_OK : p[0] == 1 ? CVNET_E_NO_RADIO : CVNET_E_ADAPTER); return; }
+    case R_SETUP_STOP:
+        n.setup.phase = CVNET_SETUP_OFF;
+        n.setup.network[0] = 0;
+        n.setup.password[0] = 0;
+        { finish(CVNET_OK); return; }
+    case R_BOOTSEL:
+        { finish(CVNET_OK); return; }          // (and it goes away)
     case R_ERROR:
         { finish(len >= 1 && p[0] == 3 ? CVNET_E_BUSY : CVNET_E_ADAPTER); return; }
     default:
@@ -487,6 +549,10 @@ static void lost(void) {
     n.adapter = A_NONE;
     n.in_have = 0;
     n.version[0] = 0;
+    n.protocol = 0;
+    n.features = 0;
+    n.hello_v1 = false;
+    memset(&n.setup, 0, sizeof n.setup);
     memset(&n.wifi, 0, sizeof n.wifi);
     n.status_tag = 0;
     n.asked_at = 0;
@@ -512,7 +578,8 @@ void cvnet_poll(void) {
             return;
         }
         n.hello_tag = new_tag();
-        if (send_now(T_HELLO, n.hello_tag, NULL, 0)) n.hello_at = t;
+        static const uint8_t newest = PROTOCOL;
+        if (send_now(T_HELLO, n.hello_tag, &newest, n.hello_v1 ? 0 : 1)) n.hello_at = t;
     }
     n.budget = 0;
     const bool fetching = n.tag && (n.job.kind == CVNET_JOB_GET || n.job.kind == CVNET_JOB_FILE);
@@ -672,6 +739,36 @@ int cvnet_get_file(const char *url, fs_t *fs, const char *dir, const char *name,
 }
 #endif
 
+// ---- protocol 2 -------------------------------------------------------------------------
+int cvnet_adapter_protocol(void) { return cvnet_adapter() ? n.protocol : 0; }
+
+uint16_t cvnet_adapter_features(void) { return cvnet_adapter() ? n.features : 0; }
+
+int cvnet_setup_start(void) {
+    if (!cvnet_adapter()) return CVNET_E_NO_ADAPTER;
+    if (n.features & CVNET_FEAT_NO_RADIO) return CVNET_E_NO_RADIO;
+    if (!(n.features & CVNET_FEAT_SETUP)) return CVNET_E_OLD;
+    return start(CVNET_JOB_SETUP, T_SETUP, NULL, 0, SETUP_MAX);
+}
+
+int cvnet_setup_stop(void) {
+    if (!cvnet_adapter()) return CVNET_E_NO_ADAPTER;
+    if (!(n.features & CVNET_FEAT_SETUP)) return CVNET_E_OLD;
+    return start(CVNET_JOB_SETUP_STOP, T_SETUP_STOP, NULL, 0, FORGET_MAX);
+}
+
+bool cvnet_setup(cvnet_setup_t *s) {
+    *s = n.setup;
+    return cvnet_adapter() && n.setup.phase != CVNET_SETUP_OFF;
+}
+
+int cvnet_bootsel(void) {
+    if (!cvnet_adapter()) return CVNET_E_NO_ADAPTER;
+    if (!(n.features & CVNET_FEAT_BOOTSEL)) return CVNET_E_OLD;
+    static const uint8_t magic[8] = {'B', 'O', 'O', 'T', 'S', 'E', 'L', '!'};
+    return start(CVNET_JOB_BOOTSEL, T_BOOTSEL, magic, 8, FORGET_MAX);
+}
+
 void cvnet_cancel(void) {
     if (!n.tag) return;
     if (n.job.kind == CVNET_JOB_GET || n.job.kind == CVNET_JOB_FILE) stop_fetch(CVNET_E_CANCELLED);
@@ -733,9 +830,12 @@ const char *cvnet_words(int result, const cvnet_job_t *j) {
     case CVNET_E_STOPPED: return "Stopped.";
     case CVNET_E_CANCELLED: return "Stopped.";
     case CVNET_E_TOO_BIG: return "The download was too big.";
+    case CVNET_E_NO_RADIO: return "This Pico has no Wi-Fi. You need a Pico 2 W.";
+    case CVNET_E_OLD: return "The Wi-Fi adapter needs an update for that.";
     case CVNET_E_ADAPTER:
         if (j && (j->kind == CVNET_JOB_GET || j->kind == CVNET_JOB_FILE)) return get_words(j->why);
         if (j && j->kind == CVNET_JOB_JOIN) return why_words(j->why);
+        if (j && j->kind == CVNET_JOB_SETUP) return "The adapter's setup network didn't start.";
         return "The Wi-Fi adapter said no.";
     default: return "It didn't work.";
     }

@@ -134,6 +134,7 @@ cvcart_plugin(myplugin ID you.myplugin NAME "My Plugin" VERSION 0.1.0)   # USES 
 | `MIDI_OUT` | a computer, with the cart as a MIDI device on it, named after the plugin | device | usb-device | `cvusb_midid.c`, `cvusb_midi.c` |
 | `MIDI_TIMED` | with `MIDI_IN` or `MIDI_OUT`: MIDI sent on time, from a 1 ms timer (below) | | | `cvmidiq.c` |
 | `NET` | a Parrot Wi-Fi adapter (a Pico 2 W running PARROTWIFI.UF2): Wi-Fi status, scan, join, and HTTPS fetches, into a file on the card with `CARD` (`cvnet.h`) | host, through a powered hub | usb-host | `cvusb_net.c`, `cvnet.c` |
+| `PICO_UF2` | a UF2 written to a Pico 2 in its USB bootloader on the hub, with no computer: setting up or updating a Parrot Wi-Fi adapter (`cvpico.h`) | host, through a powered hub | usb-host | `cvusb_pico.c`, `cvpico.c` |
 | `PSRAM` | | | psram | `cvpsram_use()` |
 | `CARD` | | | | `cvsd_use()` |
 
@@ -232,7 +233,8 @@ for (;;) {
 `test/run.sh` tests the readers on the Mac, including keyboard and mouse
 reports, pad reports, MIDI in both directions, a MIDI device's
 descriptors, `cvinput.h`, `cvplayers.h`, and the timed MIDI queue
-(`test/cvmidiq_test.c`), and `cvnet.c` against a fake adapter.
+(`test/cvmidiq_test.c`), `cvnet.c` against a fake adapter, and `cvpico.c`
+against fake drives.
 
 ### Wi-Fi: `NET`
 
@@ -270,6 +272,44 @@ for (;;) {
   4K window), so a slow card loses nothing.
 - In the kit's console model and simulator, a model of the adapter
   stands in for it.
+- Parrot Wi-Fi 0.2.0 speaks protocol 2, and `cvnet.c` asks for it, taking
+  protocol 1 from an older adapter. Protocol 2 adds `cvnet_setup_start()`
+  (the adapter's own Wi-Fi network for a phone, whose sign-in page picks
+  the network and takes its password, so it never comes to the cart),
+  `cvnet_setup()` to follow it, `cvnet_bootsel()` (restart in the USB
+  bootloader, for an update), and `cvnet_adapter_features()`, whose
+  `CVNET_FEAT_NO_RADIO` says the Pico is a Pico 2 without Wi-Fi.
+
+### A Pico's firmware from the cart: `PICO_UF2`
+
+A Pico 2 in its USB bootloader is a drive (2E8A:000F) whose INFO_UF2.TXT
+says RP2350. `cvpico.c` finds it on the hub, checks that file, and writes a
+UF2's blocks to it; the Pico restarts in the new firmware when it has them
+all. Online Updater does this with PARROTWIFI.UF2, carried in its own
+.CVP, to make a new Pico 2 W an adapter, and to update one after
+`cvnet_bootsel()`.
+
+```c
+#include "cvpico.h"
+
+cvpico_poll();                                      // every pass
+if (cvpico_state() == CVPICO_READY)                 // a Pico 2 bootloader, checked
+    cvpico_write(nblocks, read_blocks, ctx);        // the reader gives the UF2's blocks
+cvpico_written();                                   // progress
+cvpico_words(cvpico_state());                       // plain words for the screen
+```
+
+- Nothing else on the hub is written: a drive must be 2E8A:000F and its
+  INFO_UF2.TXT must say RP2350 first, and `cvusb_pico.c` refuses writes to
+  any other drive as well. A USB stick isn't read by `cvpico.c` at all.
+- An RP2040 Pico's bootloader (2E8A:0003) is left alone
+  (`CVPICO_RP2040`).
+- Each block is checked to be a UF2 block for an RP2350 before it goes.
+  A reader that checks the file's SHA-256 as it goes can hold back the
+  last block (the one that makes the Pico restart) when it doesn't match.
+- Pulled out halfway, the Pico keeps its bootloader (Parrot Wi-Fi's image
+  has a hash the bootloader checks), so plugging it in again and writing
+  again works.
 
 ## Pictures made on the cart: `cvframes`
 

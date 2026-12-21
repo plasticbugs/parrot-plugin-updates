@@ -9,10 +9,24 @@
 
 #include "card.h"
 
-// registry.config.json's card_folders on the plugins site: arcade games in
-// /PLUGINS/ARCADE, consoles and computers in /PLUGINS/SYSTEMS, the rest in
-// /PLUGINS (the first of a plugin's tags that has a folder)
-const char *const reg_folders[3] = {"/PLUGINS", "/PLUGINS/ARCADE", "/PLUGINS/SYSTEMS"};
+// The plugins site's card_folders (registry.config.json), for a registry
+// that doesn't carry its own: arcade games in /PLUGINS/ARCADE, consoles and
+// computers in /PLUGINS/SYSTEMS, the rest in /PLUGINS (the first of a
+// plugin's tags that has a folder)
+static const char *const builtin_folders[][2] = {
+    {"arcade", "/PLUGINS/ARCADE"}, {"consoles", "/PLUGINS/SYSTEMS"}, {"computers", "/PLUGINS/SYSTEMS"}};
+char reg_folders[REG_FOLDERS][REG_FOLDER_LEN];
+int reg_nfolders;
+#define TAGS_MAX 32
+#define TAG_LEN 16
+static char tag_names[TAGS_MAX][TAG_LEN];       // the tags seen, for reg_plugin_t.tags
+static int ntags;
+#define SITE_FOLDERS 12
+static struct {
+    char tag[TAG_LEN], folder[REG_FOLDER_LEN];
+} site_folders[SITE_FOLDERS];                   // registry.json's card_folders
+static int nsite;
+static bool site_has;                           // it has card_folders (an empty one too)
 
 reg_plugin_t reg_plugins[REG_MAX];
 int reg_n;
@@ -21,7 +35,7 @@ static char pool[POOL_SIZE];
 static uint32_t pool_used;
 static json_t js;
 static int format;
-static bool in_item, folder_set;
+static bool in_item;
 static reg_plugin_t cur;
 
 firmware_t reg_fw;
@@ -142,15 +156,46 @@ static bool file_ok(const char *s) {
     return !strcmp(up + n - 4, ".CVP");
 }
 
+// a folder for new plugins: /PLUGINS or under it, letters, digits, space, _ and -
+static bool folder_ok(const char *s, int n, bool cut) {
+    if (cut || n < 8 || n >= REG_FOLDER_LEN || strncmp(s, "/PLUGINS", 8) || (n > 8 && s[8] != '/') || s[n - 1] == '/') return false;
+    for (int i = 1; i < n; i++) {
+        const char c = s[i];
+        if (c == '/' && s[i - 1] == '/') return false;
+        if (!((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '/' || c == ' ' || c == '_' || c == '-'))
+            return false;
+    }
+    return true;
+}
+
+static int tag_of(const char *s, int n, bool cut) {
+    if (cut || n <= 0 || n >= TAG_LEN) return -1;
+    for (int i = 0; i < ntags; i++)
+        if ((int)strlen(tag_names[i]) == n && !memcmp(tag_names[i], s, (size_t)n)) return i;
+    if (ntags == TAGS_MAX) return -1;
+    memcpy(tag_names[ntags], s, (size_t)n);
+    tag_names[ntags][n] = 0;
+    return ntags++;
+}
+
 static void reg_value(void *ctx, int kind, const char *path, const char *s, int n, bool cut) {
     (void)ctx;
     static bool bad;
     if (!strcmp(path, "format") && kind == JSON_NUMBER) { format = (int)number(s); return; }
+    if (!strcmp(path, "card_folders") && kind == JSON_OBJECT) { site_has = true; return; }
+    if (!strncmp(path, "card_folders.", 13) && kind == JSON_STRING) {
+        const char *tag = path + 13;
+        if (nsite < SITE_FOLDERS && strlen(tag) < TAG_LEN && !strchr(tag, '.') && folder_ok(s, n, cut)) {
+            snprintf(site_folders[nsite].tag, TAG_LEN, "%s", tag);
+            snprintf(site_folders[nsite].folder, REG_FOLDER_LEN, "%.*s", n, s);
+            nsite++;
+        }
+        return;
+    }
     if (!strcmp(path, "plugins[]")) {
         if (kind == JSON_OBJECT) {
             memset(&cur, 0, sizeof cur);
             in_item = true;
-            folder_set = false;
             bad = false;
         } else if (kind == JSON_OBJECT_END && in_item) {
             in_item = false;
@@ -177,9 +222,9 @@ static void reg_value(void *ctx, int kind, const char *path, const char *s, int 
             cur.has_image = hex32(s, n, cur.image_sha256);
         } else if (!strcmp(f, "notes")) {
             cur.news = whats_new(s);
-        } else if (!strcmp(f, "tags[]") && !folder_set) {
-            if (!strcmp(s, "arcade")) cur.folder = REG_IN_ARCADE, folder_set = true;
-            else if (!strcmp(s, "consoles") || !strcmp(s, "computers")) cur.folder = REG_IN_SYSTEMS, folder_set = true;
+        } else if (!strcmp(f, "tags[]") && cur.ntags < sizeof cur.tags) {
+            const int t = tag_of(s, n, cut);
+            if (t >= 0) cur.tags[cur.ntags++] = (uint8_t)t;
         }
     } else if (kind == JSON_NUMBER && !strcmp(f, "download.size")) {
         const long v = number(s);
@@ -195,12 +240,49 @@ void reg_start(void) {
     pool[0] = 0;
     format = 0;
     in_item = false;
+    ntags = nsite = 0;
+    site_has = false;
+    snprintf(reg_folders[0], REG_FOLDER_LEN, "/PLUGINS");
+    reg_nfolders = 1;
     json_start(&js, reg_value, NULL);
 }
 
 bool reg_feed(const uint8_t *data, uint32_t n) { return json_feed(&js, data, n); }
 
-bool reg_end(void) { return json_end(&js) && format == 1 && reg_n > 0; }
+static const char *folder_for(const char *tag) {
+    if (site_has) {
+        for (int i = 0; i < nsite; i++)
+            if (!strcmp(site_folders[i].tag, tag)) return site_folders[i].folder;
+        return NULL;
+    }
+    for (size_t i = 0; i < sizeof builtin_folders / sizeof builtin_folders[0]; i++)
+        if (!strcmp(builtin_folders[i][0], tag)) return builtin_folders[i][1];
+    return NULL;
+}
+
+static uint8_t folder_index(const char *path) {
+    for (int i = 0; i < reg_nfolders; i++)
+        if (!strcasecmp(reg_folders[i], path)) return (uint8_t)i;
+    if (reg_nfolders == REG_FOLDERS) return 0;
+    snprintf(reg_folders[reg_nfolders], REG_FOLDER_LEN, "%s", path);
+    return (uint8_t)reg_nfolders++;
+}
+
+bool reg_end(void) {
+    const bool ok = json_end(&js) && format == 1 && reg_n > 0;
+    // each plugin's folder, now that card_folders is in wherever it came
+    for (int i = 0; i < reg_n; i++) {
+        reg_plugins[i].folder = 0;
+        for (int k = 0; k < reg_plugins[i].ntags; k++) {
+            const char *f = folder_for(tag_names[reg_plugins[i].tags[k]]);
+            if (f) {
+                reg_plugins[i].folder = folder_index(f);
+                break;
+            }
+        }
+    }
+    return ok;
+}
 
 // ---- firmware.json ---------------------------------------------------------------------
 static void fw_value(void *ctx, int kind, const char *path, const char *s, int n, bool cut) {

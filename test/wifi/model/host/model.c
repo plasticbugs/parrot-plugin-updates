@@ -47,7 +47,14 @@ static const char USAGE[] =
     "                       into DATA frames; what is still buffered is lost,\n"
     "                       as with a pulled cable\n"
     "  --rate BPS           at most this many bytes a second from servers\n"
-    "  --log FILE           a line per frame, connect, redirect and result\n";
+    "  --log FILE           a line per frame, connect, redirect and result\n"
+    "  --setup-port N       setup mode's web page on 127.0.0.1:N (the phone's\n"
+    "                       side; the first visit counts as a phone joining)\n"
+    "  --no-radio           a Pico 2 with no Wi-Fi chip\n"
+    "  --fw-version X       HELLO says this version (default " PW_FW_VERSION ")\n"
+    "  --protocol1          answer as Parrot Wi-Fi 0.1.0 did: protocol 1 only\n"
+    "  --bootsel-log FILE   BOOTSEL appends a line here, then the session ends\n"
+    "                       (the adapter left for its USB bootloader)\n";
 
 /* ---------------- options ---------------- */
 
@@ -71,6 +78,10 @@ static int g_cut_done;
 static uint64_t g_rate;
 static FILE *g_log;
 static uint32_t g_join_ms = 1500;
+static int g_setup_port;
+static int g_no_radio;
+static const char *g_bootsel_log;
+static int g_bootsel_now;
 
 static void die(const char *fmt, ...)
 {
@@ -230,6 +241,8 @@ static const uint8_t g_ip[4] = { 192, 168, 4, 20 };
 
 int plat_wifi_join(const uint8_t *ssid, int ssid_len, const uint8_t *pw, int pw_len)
 {
+    if (g_no_radio)
+        return -1;
     g_wifi.net = -1;
     g_wifi.pending = PLAT_WIFI_NONET;
     for (int i = 0; i < g_nnets; i++) {
@@ -270,6 +283,8 @@ int plat_wifi_rssi(void)
 
 int plat_wifi_scan_start(void)
 {
+    if (g_no_radio)
+        return -1;
     g_wifi.scanning = 1;
     g_wifi.scan_t0 = plat_ms();
     return 0;
@@ -502,6 +517,161 @@ int plat_map_url(const char *url, char *out, int outsz)
     return 0;
 }
 
+/* ---------------- setup mode: a pretend network, a real web server ---------------- */
+
+static struct {
+    int on;
+    int listen_fd;
+    int fd[PLAT_SRV_MAX];
+    int phones;
+    char host[32];
+} g_ap = { 0, -1, { -1, -1, -1, -1 }, 0, "" };
+
+int plat_radio_missing(void)
+{
+    return g_no_radio;
+}
+
+int plat_ap_start(const char *ssid, const char *password)
+{
+    (void)password;                 /* not logged: it's the setup network's, but still */
+    if (g_no_radio)
+        return -1;
+    g_ap.on = 1;
+    g_ap.phones = 0;
+    logline("setup: network %s up", ssid);
+    if (g_setup_port && g_ap.listen_fd < 0) {
+        int fd = socket(AF_INET, SOCK_STREAM, 0);
+        int one = 1;
+        struct sockaddr_in a;
+        memset(&a, 0, sizeof a);
+        a.sin_family = AF_INET;
+        a.sin_port = htons((uint16_t)g_setup_port);
+        a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);
+        if (fd < 0 || bind(fd, (struct sockaddr *)&a, sizeof a) != 0 || listen(fd, 8) != 0) {
+            logline("setup: can't listen on port %d: %s", g_setup_port, strerror(errno));
+            if (fd >= 0)
+                close(fd);
+            g_ap.on = 0;
+            return -1;
+        }
+        set_nonblock(fd);
+        g_ap.listen_fd = fd;
+    }
+    return 0;
+}
+
+void plat_ap_stop(void)
+{
+    for (int i = 0; i < PLAT_SRV_MAX; i++)
+        if (g_ap.fd[i] >= 0) {
+            close(g_ap.fd[i]);
+            g_ap.fd[i] = -1;
+        }
+    if (g_ap.listen_fd >= 0) {
+        close(g_ap.listen_fd);
+        g_ap.listen_fd = -1;
+    }
+    if (g_ap.on)
+        logline("setup: network down");
+    g_ap.on = 0;
+    g_ap.phones = 0;
+}
+
+int plat_ap_clients(void)
+{
+    return g_ap.on ? g_ap.phones : 0;
+}
+
+const char *plat_ap_host(void)
+{
+    if (g_setup_port)
+        snprintf(g_ap.host, sizeof g_ap.host, "127.0.0.1:%d", g_setup_port);
+    else
+        snprintf(g_ap.host, sizeof g_ap.host, "192.168.4.1");
+    return g_ap.host;
+}
+
+int plat_srv_accept(void)
+{
+    if (g_ap.listen_fd < 0)
+        return -1;
+    int slot = -1;
+    for (int i = 0; i < PLAT_SRV_MAX; i++)
+        if (g_ap.fd[i] < 0) {
+            slot = i;
+            break;
+        }
+    if (slot < 0)
+        return -1;
+    int fd = accept(g_ap.listen_fd, NULL, NULL);
+    if (fd < 0)
+        return -1;
+    set_nonblock(fd);
+    g_ap.fd[slot] = fd;
+    g_ap.phones = 1;                /* someone is on the network */
+    return slot;
+}
+
+int plat_srv_read(int id, uint8_t *buf, int max)
+{
+    if (id < 0 || id >= PLAT_SRV_MAX || g_ap.fd[id] < 0)
+        return PLAT_ERR;
+    ssize_t n = read(g_ap.fd[id], buf, (size_t)max);
+    if (n == 0)
+        return PLAT_EOF;
+    if (n < 0)
+        return (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR) ? 0 : PLAT_ERR;
+    return (int)n;
+}
+
+int plat_srv_write(int id, const uint8_t *buf, int len)
+{
+    if (id < 0 || id >= PLAT_SRV_MAX || g_ap.fd[id] < 0)
+        return PLAT_ERR;
+    ssize_t n = write(g_ap.fd[id], buf, (size_t)len);
+    if (n < 0)
+        return (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR) ? 0 : PLAT_ERR;
+    return (int)n;
+}
+
+void plat_srv_close(int id)
+{
+    if (id < 0 || id >= PLAT_SRV_MAX || g_ap.fd[id] < 0)
+        return;
+    shutdown(g_ap.fd[id], SHUT_WR);
+    close(g_ap.fd[id]);
+    g_ap.fd[id] = -1;
+}
+
+void plat_random(uint8_t *buf, int n)
+{
+    FILE *f = fopen("/dev/urandom", "rb");
+    if (!f || fread(buf, 1, (size_t)n, f) != (size_t)n)
+        die("no /dev/urandom");
+    fclose(f);
+}
+
+void plat_board_id(uint8_t id[8])
+{
+    static const uint8_t b[8] = { 0xE6, 0x61, 0x38, 0x52, 0x83, 0x3A, 0xAB, 0x12 };
+    memcpy(id, b, 8);
+}
+
+void plat_bootsel(void)
+{
+    logline("bootsel: leaving for the USB bootloader");
+    if (g_bootsel_log) {
+        FILE *f = fopen(g_bootsel_log, "a");
+        if (f) {
+            fputs("bootsel\n", f);
+            fclose(f);
+        }
+    }
+    g_bootsel_now = 1;
+}
+
 /* ---------------- sessions ---------------- */
 
 /* One plugged-in adapter: until the client goes away (or --cut-after). */
@@ -552,6 +722,10 @@ static void session(int in, int out)
                 break;
             }
         }
+        if (g_bootsel_now) {
+            g_bootsel_now = 0;
+            break;                  /* gone, as the Pico is when it restarts */
+        }
         if (g_cut_after && !g_cut_done && pw_data_sent_total() >= g_cut_after) {
             g_cut_done = 1;
             logline("cut: dropping the client after %llu body bytes", (unsigned long long)pw_data_sent_total());
@@ -559,6 +733,7 @@ static void session(int in, int out)
         }
     }
     pw_stop();
+    plat_ap_stop();
     logline("session: unplugged");
 }
 
@@ -617,6 +792,11 @@ int main(int argc, char **argv)
         else if (!strcmp(a, "--cut-after")) { NEED(); g_cut_after = strtoull(v, NULL, 10); }
         else if (!strcmp(a, "--rate")) { NEED(); g_rate = strtoull(v, NULL, 10); }
         else if (!strcmp(a, "--log")) { NEED(); logpath = v; }
+        else if (!strcmp(a, "--setup-port")) { NEED(); g_setup_port = atoi(v); }
+        else if (!strcmp(a, "--no-radio")) g_no_radio = 1;
+        else if (!strcmp(a, "--fw-version")) { NEED(); pw_opt_version = v; }
+        else if (!strcmp(a, "--protocol1")) pw_opt_protocol1 = 1;
+        else if (!strcmp(a, "--bootsel-log")) { NEED(); g_bootsel_log = v; }
         else if (!strcmp(a, "-h") || !strcmp(a, "--help")) { fputs(USAGE, stdout); return 0; }
         else die("unknown option %s (try --help)", a);
 #undef NEED

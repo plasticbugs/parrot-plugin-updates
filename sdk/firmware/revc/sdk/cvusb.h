@@ -85,7 +85,10 @@ extern "C" {
 #ifndef CVUSB_NET
 #define CVUSB_NET 0
 #endif
-#define CVUSB_HOST_FEATURES (CVUSB_PADS || CVUSB_KEYBOARD || CVUSB_MOUSE || CVUSB_MIDI_IN || CVUSB_NET)
+#ifndef CVUSB_PICO_UF2
+#define CVUSB_PICO_UF2 0
+#endif
+#define CVUSB_HOST_FEATURES (CVUSB_PADS || CVUSB_KEYBOARD || CVUSB_MOUSE || CVUSB_MIDI_IN || CVUSB_NET || CVUSB_PICO_UF2)
 #define CVUSB_MIDI          (CVUSB_MIDI_IN || CVUSB_MIDI_OUT)
 
 // a getter whose feature is off: a build error if it's called

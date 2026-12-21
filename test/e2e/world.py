@@ -1,7 +1,8 @@
-"""test/e2e/world.py WORK UPDATES_CVP: setup.sh's second half. Adds Online Updater 0.1.2
-(made by setup.sh), a tiny test plugin and firmware 1.21 to the site copy in
-WORK/site, writes WORK/shop/PARROTCART.UF2 and WORK/faults.json, and fills the
-card folders WORK/cards/A, B, C and T from the site's own plugin files."""
+"""test/e2e/world.py WORK UPDATES_CVP: setup.sh's second half. Adds Online Updater 0.2.1
+(made by setup.sh, tagged online), a tiny test plugin, an online test plugin and
+firmware 1.21 to the site copy in WORK/site, writes WORK/shop/PARROTCART.UF2 and
+WORK/faults.json, and fills the card folders WORK/cards/A, B, C, T, P, D and O
+from the site's own plugin files."""
 import hashlib, json, os, random, sys
 
 E, updates_cvp = sys.argv[1], sys.argv[2]
@@ -70,15 +71,20 @@ def add(entry, data, gh_repo):
 
 # ---- the site ----------------------------------------------------------------------
 upd = open(os.path.join(site, 'plugins', 'parrotcart.updates', 'UPDATES.CVP'), 'rb').read()
-add({'id': 'parrotcart.updates', 'name': 'Online Updater', 'version': '0.1.2', 'tags': ['apps'],
+add({'id': 'parrotcart.updates', 'name': 'Online Updater', 'version': '0.2.1', 'tags': ['online'],
      'download': {'name': 'UPDATES.CVP'},
      'notes': "## What's new\n\n- **Faster** card checks, and the `Wi-Fi` list [sorted](https://example.invalid).\n\n"
-              'Source: https://github.com/plasticbugs/parrot-plugin-updates/tree/v0.1.2'},
+              'Source: https://github.com/plasticbugs/parrot-plugin-updates/tree/v0.2.1'},
     upd, 'plasticbugs/parrot-plugin-updates')
 tiny_image = bytes(rnd.getrandbits(8) for _ in range(12000))
 add({'id': 'test.tiny', 'name': 'Tiny', 'version': '0.1.1', 'tags': [], 'download': {'name': 'TINY.CVP'},
      'notes': 'A test plugin.'},
     cvp('test.tiny', 'Tiny', '0.1.1', tiny_image), 'test/parrot-plugin-tiny')
+# an online plugin, not on any card: online plugins have no folder of their own,
+# so a new one goes in /PLUGINS
+add({'id': 'test.lobby', 'name': 'Lobby Test', 'version': '0.1.0', 'tags': ['games', 'online'],
+     'download': {'name': 'LOBBY.CVP'}, 'notes': 'A test plugin.'},
+    cvp('test.lobby', 'Lobby Test', '0.1.0', bytes(rnd.getrandbits(8) for _ in range(7000))), 'test/parrot-plugin-lobby')
 json.dump(reg, open(reg_path, 'w'))
 
 uf2 = bytes(rnd.getrandbits(8) for _ in range(512 * 300))
@@ -139,5 +145,20 @@ put('A', 'PLUGINS/._SMS.CVP', b'junk')                                          
 
 put('B', 'PLUGINS/SYSTEMS/SMS.CVP', old('parrotcart.mastersystem'))
 put('C', 'PLUGINS/SMS.CVP', old('parrotcart.mastersystem'))
+# the Wi-Fi adapter's tests: Online Updater alone, its Wi-Fi firmware at the
+# end of its file (pico/uf2.py); on D with a byte of that firmware changed
+built = open(updates_cvp, 'rb').read()
+put('P', 'PLUGINS/CART.TXT', b'parrotcart 1\nfirmware 1.21\n')
+put('P', 'PLUGINS/MINE/UPDATES.CVP', built)                                     # (it finds itself in a folder too)
+bad = bytearray(built)
+bad[-5000] ^= 0x40                                                                # (in a block's data)
+put('D', 'PLUGINS/CART.TXT', b'parrotcart 1\nfirmware 1.21\n')
+put('D', 'PLUGINS/UPDATES.CVP', bytes(bad))
+
+# Online Updater (tagged online) in /PLUGINS, Tiny in a folder of the owner's: both stay
+put('O', 'PLUGINS/CART.TXT', b'parrotcart 1\nfirmware 1.21\n')
+put('O', 'PLUGINS/UPDATES.CVP', field(site_file('parrotcart.updates'), 'version', '0.2.0'))
+put('O', 'PLUGINS/MINE/TINY.CVP', cvp('test.tiny', 'Tiny', '0.1.0', tiny_image[:9000]))
+
 put('T', 'PLUGINS/CART.TXT', b'parrotcart 1\nfirmware 1.21\n')                   # the newest: no firmware line
 put('T', 'PLUGINS/TINY.CVP', cvp('test.tiny', 'Tiny', '0.1.0', tiny_image[:9000]))

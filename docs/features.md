@@ -33,6 +33,7 @@ The new plugin leaves out the kit's [`examples/`](https://github.com/plasticbugs
 | `PSRAM` | nothing (it's the cart's 8 MB PSRAM) | | psram |
 | `CARD` | nothing (it's the SD card, for files and saves) | | |
 | `NET` | a Parrot Wi-Fi adapter: a Raspberry Pi Pico 2 W running `PARROTWIFI.UF2` | host | usb-host |
+| `PICO_UF2` | a Raspberry Pi Pico 2 in its USB bootloader, to put a firmware on it | host | usb-host |
 
 `tools/new-plugin.py --name "Feature Test" --by You --features all`
 makes a plugin with every feature turned on and every input shown on the
@@ -42,7 +43,7 @@ TV. It's a quick way to try a pad, a hub or a keyboard on the console.
 
 The cart's USB port works as either a host or a device.
 
-- As a host, it's for `PADS`, `KEYBOARD`, `MOUSE`, `MIDI_IN` and `NET`. The
+- As a host, it's for `PADS`, `KEYBOARD`, `MOUSE`, `MIDI_IN`, `NET` and `PICO_UF2`. The
   cart can't power what's plugged in, so put a powered USB hub between
   the devices and the cart. A hub can take several devices at once, such
   as two pads, a keyboard, a mouse and a MIDI keyboard together. The SDK
@@ -429,6 +430,59 @@ The Updates app (parrot-plugin-updates) uses all of it: the Wi-Fi setup
 screen, the registry, and downloads that survive a pulled cable or a
 power cut.
 
+Parrot Wi-Fi 0.2.0 and later speak protocol 2, which `cvnet.c` asks for
+(an older adapter gets protocol 1, and the calls below end with
+`CVNET_E_OLD`):
+
+```c
+cvnet_adapter_features();               // CVNET_FEAT_SETUP, CVNET_FEAT_BOOTSEL, CVNET_FEAT_NO_RADIO
+cvnet_setup_start();                    // the adapter's own Wi-Fi network, for a phone
+cvnet_setup_t su;
+cvnet_setup(&su);                       // su.network, su.password: show them, and a QR code
+                                        // su.phase: WAITING, PHONE, PAGE, JOINING, ONLINE, FAILED
+cvnet_setup_stop();
+cvnet_bootsel();                        // the adapter restarts in its USB bootloader
+```
+
+- Setup mode is how a person picks the network from a phone. The phone
+  joins the adapter's network (the QR code `WIFI:T:WPA;S:<network>;P:<password>;;`
+  does it), its sign-in page opens by itself, and the person picks the
+  network and types its password there. That password goes to the
+  adapter and nowhere else. The plugin follows along with
+  `cvnet_setup()`. Setup stops 10 seconds after the adapter is online.
+- `CVNET_FEAT_NO_RADIO`: the Pico is a Pico 2, not a Pico 2 W. Say that
+  a Pico 2 W is needed.
+
+### A Pico's firmware: `PICO_UF2`
+
+`PICO_UF2` writes a UF2 to a Raspberry Pi Pico 2 in its USB bootloader
+on the hub, with no computer. It is how Online Updater makes a new Pico
+2 W into a Wi-Fi adapter, and updates one after `cvnet_bootsel()`.
+
+```cmake
+cvcart_features(myplugin PICO_UF2 NET CARD)
+```
+
+```c
+#include "cvpico.h"
+
+cvpico_poll();                          // every pass
+if (cvpico_state() == CVPICO_READY)     // a Pico 2's bootloader, checked
+    cvpico_write(nblocks, reader, ctx); // reader(ctx, first, count, buf): the UF2's blocks
+cvpico_written();                       // blocks written so far
+cvpico_words(cvpico_state());           // plain words for the screen
+```
+
+- Nothing else is written to. The drive must be Raspberry Pi's RP2350
+  bootloader (2E8A:000F) and its INFO_UF2.TXT must say RP2350. A USB
+  stick on the hub isn't touched, and an RP2040 Pico is left alone
+  (`CVPICO_RP2040`).
+- Each block is checked to be a UF2 block for an RP2350 before it goes.
+  A reader can return false to stop (hold back the last block if the
+  file's SHA-256 didn't match: the Pico only restarts when it has them all).
+- `CVPICO_LOST`: the Pico was pulled out partway. It stays in its
+  bootloader, so plug it in again, `cvpico_again()`, and write again.
+
 ## What it costs
 
 A plugin runs from the cart's RAM, which is about 500 KB, so its code
@@ -472,6 +526,8 @@ model of the console and the USB port. It reads `cvcart_features()` from
 | `midiin=90,3C,64` | MIDI coming in |
 | `computer=0`, `computer=ask` | no computer on the port, or one that asks its user first |
 | `net=off`, `net=on` | the Wi-Fi adapter pulled out, and plugged in again |
+| `pico=boot`, `pico=wrong`, `pico=rp2040`, `pico=off` | a Pico in its USB bootloader (`PICO_UF2`), a drive that isn't one, an RP2040, or none |
+| `stick=on`, `stick=off` | a USB stick, which nothing may write to |
 
 For `NET`, a model of the adapter stands in for it (`test/wifi`, its
 README says how): `PC_NET=net.sock` connects the console's model to it.

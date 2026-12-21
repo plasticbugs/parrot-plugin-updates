@@ -3,8 +3,28 @@
 Updates the plugins on your SD card over Wi-Fi. It also gets new
 plugins, and new cart firmware for the menu to install.
 
-You need a Parrot Wi-Fi adapter: a Raspberry Pi Pico 2 W running
-PARROTWIFI.UF2, plugged into a powered USB hub on the cart.
+You need a Wi-Fi adapter: a Raspberry Pi Pico 2 W, plugged into a
+powered USB hub on the cart. Online Updater sets it up. No computer is
+needed.
+
+## Setting up the adapter
+
+1. Plug a new Pico 2 W into the hub. A new one starts ready for
+   firmware. If yours doesn't, hold its button while you plug it in.
+2. Online Updater asks "Set up this Pico as your Wi-Fi adapter?". Press
+   fire. It takes under a minute.
+3. Wi-Fi setup comes up. Scan the code on the TV with your phone's
+   camera, or join the network it shows with the password under it. A
+   page opens on the phone. Pick your network there and type its
+   password. The TV follows along. Or press 1 and pick your network on
+   the TV.
+
+A Pico 2 with no Wi-Fi chip won't work, and the TV says so. So won't an
+older Pico. It has to be a Pico 2 W.
+
+When the adapter has older firmware than the one Online Updater carries,
+the list says "4: update the Wi-Fi adapter". Press 4 and then fire. The
+adapter keeps your network.
 
 ## Controls
 
@@ -13,7 +33,14 @@ PARROTWIFI.UF2, plugged into a powered USB hub on the cart.
 - #: update what's ticked
 - 1: Wi-Fi setup
 - 2: check again
+- 4: update the Wi-Fi adapter, when the list offers it
 - RESET, or both fire buttons and \* held for 2 seconds: back to the menu
+
+On the setup screen with the code:
+
+- 1: pick your network on the TV instead
+- 2: start the setup network again, if it stopped
+- 0: back
 
 On the Wi-Fi screen:
 
@@ -29,6 +56,7 @@ back.
 ## Good to know
 
 - The adapter keeps your Wi-Fi password. It never goes on the SD card.
+  The setup network gets a new password each time.
 - Each download is checked before it replaces anything. If the cable
   comes out or the power goes off, you keep the old plugin, and the updater
   finishes the job the next time it starts.
@@ -37,6 +65,10 @@ back.
   menu installs it.
 - On a FAT32 card, a file can be 8 MB at most with the usual 32 KB
   clusters. Every plugin fits.
+- The adapter's firmware, Parrot Wi-Fi 0.2.0, is inside UPDATES.CVP.
+  That makes the file about 1.1 MB.
+- Online Updater only writes to a Pico waiting for firmware. A USB stick
+  on the hub is never touched.
 
 ## Credits
 
@@ -46,6 +78,16 @@ back.
   <https://github.com/hathach/tinyusb>
 - Raspberry Pi Pico SDK, BSD 3-Clause:
   <https://github.com/raspberrypi/pico-sdk>
+- The QR code is Online Updater's own, MIT, made from the QR code
+  standard (ISO/IEC 18004).
+- Parrot Wi-Fi 0.2.0, the adapter's firmware, by the Parrot Cart
+  contributors, MIT. It is built with the Pico SDK (BSD 3-Clause, (c)
+  Raspberry Pi), TinyUSB (MIT, (c) hathach), cyw43-driver (Raspberry Pi's
+  licence for its chips, (c) George Robotics), lwIP (BSD 3-Clause, (c)
+  Swedish Institute of Computer Science), Mbed TLS (Apache 2.0, (c) the
+  Mbed TLS Contributors), and pico-examples' dhcpserver (MIT, (c) Damien
+  P. George) and dnsserver (BSD 3-Clause, (c) Raspberry Pi). The licence
+  texts are in pico/NOTICES.txt in the source.
 
 
 Source: <https://github.com/plasticbugs/parrot-plugin-updates>
@@ -64,12 +106,35 @@ ninja -C build
 
 That makes `build/UPDATES.CVP`. It goes in `/PLUGINS` on the card.
 
+The build puts `pico/PARROTWIFI.UF2` (Parrot Wi-Fi 0.2.0) at the end of
+`UPDATES.CVP`, on a 512-byte boundary, with `pico/uf2.py append`. The
+cart's menu copies only the plugin's image to flash, so the firmware
+costs card space and download size, not flash. `src/firmware.h` has its
+size and SHA-256, and the build stops if it doesn't match the file. To
+carry a new Parrot Wi-Fi, copy its `build/PARROTWIFI.UF2` into `pico/`
+and run `python3 pico/uf2.py header pico/PARROTWIFI.UF2 > src/firmware.h`.
+
 ## How it works
 
 `src/main.c` has the screens, `src/card.c` reads the card's plugins and
 puts new ones in place, `src/reg.c` reads the site's `registry.json` and
 `firmware.json` and makes the lists the way the site's Update page does.
 The SDK's `cvnet.h` (`cvcart_features(... NET)`) talks to the adapter.
+
+New plugins go in the folder that `registry.json`'s `card_folders` gives
+the first of their tags (`/PLUGINS/ARCADE` for arcade games,
+`/PLUGINS/SYSTEMS` for consoles and computers), or `/PLUGINS`. A
+registry without `card_folders` gets the same table, built in. An update
+stays where the old plugin is.
+
+Setting up a Pico: the SDK's `cvpico.h` (`PICO_UF2`) finds a Pico in its
+USB bootloader (2E8A:000F, and its `INFO_UF2.TXT` says RP2350) and
+writes UF2 blocks to it. Nothing else on the hub is ever written to. The
+app finds its own file on the card, checks the firmware's SHA-256, then
+writes it with a progress bar. A Parrot Wi-Fi with BOOTSEL (0.2.0 and
+up) restarts into its bootloader when asked. Older ones need the button.
+Wi-Fi setup by phone is the adapter's own network and page. The app
+shows its name, password and a QR code (`src/qr.c`) and follows along.
 
 A download goes into `NAME.CVP.PART` and is checked against the
 registry's size and SHA-256. Then a small mark file, `NAME.CVP.OK`, says
@@ -87,6 +152,15 @@ and the power cut after every card write of an update. It needs the
 plugins site's repository (`PLUGINS_REPO`). The adapter's model is in
 `test/wifi`.
 
+The adapter's tests there: a new Pico set up, a phone on setup's page
+(`test/e2e/phone.py`), the Pico pulled halfway, a drive that isn't a
+Pico 2, damaged firmware on the card, a Pico 2 with no Wi-Fi, an old
+adapter updated through BOOTSEL, and one updated with its button.
+
 ```sh
 PLUGINS_REPO=../parrot-cart-plugins sh test/e2e/test.sh
 ```
+
+`test/run.sh` has the quicker ones: `updates-drives` (a USB stick and a
+drive that isn't a Pico 2, neither written to), `qr` (the QR codes read
+back by macOS) and `reg` (where new plugins go).

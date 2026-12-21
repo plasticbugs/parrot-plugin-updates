@@ -47,6 +47,9 @@
 #if CVUSB_NET
 #include "cvnet_pvt.h"
 #endif
+#if CVUSB_PICO_UF2
+#include "cvpico_pvt.h"
+#endif
 
 #if !CVUSB_HOST_FEATURES && !CVUSB_MIDI_OUT
 #error "cvusb.c with no USB feature on (cvcart_features() adds it only with one)"
@@ -398,6 +401,9 @@ static void host_task(void) {
 #endif
 #if CVUSB_NET
     cvusb_net_pump();
+#endif
+#if CVUSB_PICO_UF2
+    cvusb_pico_pump();
 #endif
     const uint32_t us = time_us_32() - t0;
     if (us > task_max_us) task_max_us = us;

@@ -10,6 +10,7 @@ FAIL or not. The last line is CHECK OK or CHECK FAILED n.
   clean             no .PART, .OK or -NEW.CVP left
   fw                /PARROTCART.UF2 is the shop's
   nofile:/PATH      no such file
+  has:/PATH         a file there
   dir:/PATH         a folder there"""
 import hashlib, json, os, re, subprocess, sys
 
@@ -63,6 +64,8 @@ for e in sys.argv[3:]:
         why = hashlib.sha256(cat('/PARROTCART.UF2')).hexdigest() != sha_of(os.path.join(work, 'shop', 'PARROTCART.UF2')) and 'not the shop\'s'
     elif e.startswith('nofile:'):
         why = e[7:] in files and 'it is there'
+    elif e.startswith('has:'):
+        why = e[4:] not in files and 'it isn\'t there'
     elif e.startswith('dir:'):
         why = e[4:].upper() not in dirs and 'no folder'
     else:

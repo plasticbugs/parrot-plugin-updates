@@ -20,12 +20,20 @@ typedef struct {
     uint8_t sha256[32];                 // download.sha256
     uint8_t image_sha256[32];
     bool has_image;
-    uint8_t folder;                     // REG_IN_*: where a new one goes
+    uint8_t folder;                     // reg_folders[]: where a new one goes (0: /PLUGINS)
+    uint8_t tags[4], ntags;             // its first tags (reg.c's own list of them)
     bool ok;                            // every field it needs, well formed
 } reg_plugin_t;
 
-enum { REG_IN_PLUGINS, REG_IN_ARCADE, REG_IN_SYSTEMS };
-extern const char *const reg_folders[3];      // "/PLUGINS" ...
+// Where a new plugin goes on the card: the folder of the first of its tags
+// that has one, else /PLUGINS. registry.json's card_folders ({tag: folder},
+// the site's registry.config.json) says which tags have folders; a registry
+// without it gets the table built in here (arcade, consoles, computers). An
+// update stays where the old plugin is.
+#define REG_FOLDERS 8
+#define REG_FOLDER_LEN 48
+extern char reg_folders[REG_FOLDERS][REG_FOLDER_LEN];    // [0] is "/PLUGINS"
+extern int reg_nfolders;
 
 extern reg_plugin_t reg_plugins[REG_MAX];
 extern int reg_n;

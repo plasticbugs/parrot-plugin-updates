@@ -297,6 +297,22 @@ bool card_head(const char *dir, const char *name, uint8_t out[512], uint32_t *si
     return true;
 }
 
+bool card_ro_open(const char *dir, const char *name, uint32_t *size) {
+    char path[DIR_LEN + FILE_LEN + 8];
+    join(path, sizeof path, dir, name);
+    fs_file_t e;
+    if (fs_mount(&src_fs, cvsd_read) != FS_OK || fs_find(&src_fs, path, &e) != FS_OK || e.is_dir || !e.size ||
+        fs_open(&src_fs, &e) != FS_OK)
+        return false;
+    if (size) *size = (uint32_t)e.size;
+    return true;
+}
+
+bool card_ro_read(uint32_t sector, uint8_t out[512]) {
+    const uint32_t lba = fs_lba(&src_fs, sector);
+    return lba && cvsd_read(lba, out);
+}
+
 // ---- the mark ----------------------------------------------------------------------------
 static const char MARK_HEAD[] = "parrot-update 1\n";
 

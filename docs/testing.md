@@ -265,6 +265,20 @@ time, except while `cvnet.c` waits for the adapter, so give the adapter's
 model `--join-ms 30` or so for a join that takes a moment in the
 console's time.
 
+`PC_PICO=boot` plugs in a Pico 2 in its USB bootloader for a plugin with
+`PICO_UF2` (`wrong`: a 2E8A:000F drive that isn't one; `rp2040`: an older
+Pico's), and `PC_STICK=1` a USB stick: a write to it fails the run. When
+the bootloader has the whole UF2 it restarts: `PC_OUT/pico.uf2` holds the
+blocks it was given, and the Wi-Fi adapter at `PC_NET_AFTER` (or
+`PC_NET`) comes in its place. A plugin's BOOTSEL makes the adapter's
+model hang up, and the bootloader comes then (`test/wifi/README.md`).
+`pico=...` and `stick=on|off` in the script plug them in and out.
+
+`PC_REALTIME=1` keeps the console's clock no faster than the computer's.
+A test that does something from outside while the plugin waits, such as
+a phone on the adapter's setup page (`test/wifi`, `--setup-port`), needs
+it: otherwise the model runs ahead as fast as it can.
+
 ### What Linux finds that a Mac doesn't
 
 The Build workflow runs the same tests on GitHub's Ubuntu runners, and

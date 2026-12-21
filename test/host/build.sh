@@ -148,8 +148,9 @@ rm -f "$obj"/*.lib.o
 cc $flags -c "$kit/test/host/host.c" -o "$obj/host.o.lib"
 # shellcheck disable=SC2086
 # (NET: the SDK's cvnet.c as it is, with its own SHA-256 in place of the
-# RP2350's; the adapter's serial port is host.c's)
-for f in "$kit/test/host/tms9918.c" "$sdk/midihello/vdp.c" "$sdk/sdplayer/fsro.c" "$sdk/sdk/cvusb_keys.c" "$sdk/sdk/cvusb_midi.c" "$sdk/sdk/cvmidiq.c" "$sdk/sdk/cvscale.c" "$sdk/sdk/cvnet.c"; do
+# RP2350's; the adapter's serial port is host.c's. PICO_UF2: cvpico.c as it
+# is; the drives on the hub are host.c's)
+for f in "$kit/test/host/tms9918.c" "$sdk/midihello/vdp.c" "$sdk/sdplayer/fsro.c" "$sdk/sdk/cvusb_keys.c" "$sdk/sdk/cvusb_midi.c" "$sdk/sdk/cvmidiq.c" "$sdk/sdk/cvscale.c" "$sdk/sdk/cvnet.c" "$sdk/sdk/cvpico.c"; do
     cc $flags -c "$f" -o "$obj/$(basename "$f" .c).o.lib"
 done
 # shellcheck disable=SC2086

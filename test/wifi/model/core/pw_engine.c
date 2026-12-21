@@ -58,6 +58,9 @@ static void oq_drain(void)
     }
 }
 
+const char *pw_opt_version;
+int pw_opt_protocol1;
+
 static int send_frame(uint8_t type, uint8_t tag, const uint8_t *p, uint16_t n)
 {
     static uint8_t fr[PW_FRAME_MAX];
@@ -69,6 +72,11 @@ static int send_frame(uint8_t type, uint8_t tag, const uint8_t *p, uint16_t n)
     oq_put(fr, k);
     plat_log_frame(1, type, tag, n);
     return 0;
+}
+
+int pw_send_frame(uint8_t type, uint8_t tag, const uint8_t *p, uint16_t n)
+{
+    return send_frame(type, tag, p, n);
 }
 
 void pw_out_textn(const char *s, size_t n)
@@ -110,7 +118,9 @@ static void send_error(uint8_t tag, uint8_t code, uint8_t type)
 
 static void busy(pw_who_t w, uint8_t type)
 {
-    if (w.text)
+    if (w.setup)
+        pw_setup_busy();
+    else if (w.text)
         pw_text_busy();
     else
         send_error(w.tag, PW_ERR_BUSY, type);
@@ -137,6 +147,8 @@ static struct {
 
 static struct {
     uint8_t running;
+    uint8_t has_owner;          /* a request (who) waits for it */
+    uint8_t for_setup;          /* setup's page wants the list too */
     pw_who_t who;
     uint32_t start;
     int count;
@@ -174,7 +186,19 @@ void pw_status_get(pw_status_t *s)
     status_fill(s, 1);
 }
 
+void pw_status_peek(pw_status_t *s)
+{
+    status_fill(s, 0);
+}
+
+size_t pw_status_block(uint8_t *p, const pw_status_t *s);
+
 static size_t status_block(uint8_t *p, const pw_status_t *s)
+{
+    return pw_status_block(p, s);
+}
+
+size_t pw_status_block(uint8_t *p, const pw_status_t *s)
 {
     p[0] = s->state;
     p[1] = s->reason;
@@ -209,7 +233,9 @@ static void join_reply(int reason)
 {
     pw_status_t s;
     pw_status_get(&s);
-    if (W.req_who.text) {
+    if (W.req_who.setup) {
+        /* the page reads the state (setup.c) */
+    } else if (W.req_who.text) {
         pw_text_join_done(reason, &s);
     } else {
         uint8_t p[48];
@@ -244,6 +270,7 @@ static void join_end(int reason)
     }
     if (W.req)
         join_reply(reason);
+    pw_setup_join_end(reason, W.cur.ssid, W.cur.ssid_len);
 }
 
 static void join_begin(const pw_creds_t *c, uint32_t now)
@@ -299,7 +326,7 @@ static void wifi_poll(uint32_t now)
                 memcpy(W.ip, ip, 4);
             }
         }
-    } else if (W.state == PW_ST_OFFLINE && W.has_saved && !S.running && !W.req) {
+    } else if (W.state == PW_ST_OFFLINE && W.has_saved && !S.running && !W.req && !pw_setup_on()) {
         if (pw_since(now, W.last_attempt) >= PW_RETRY_MS)
             join_begin(&W.saved, now);
     }
@@ -353,6 +380,8 @@ void pw_scan_result(const uint8_t *ssid, int len, int rssi, int channel, int sec
 static void scan_finish(void)
 {
     S.running = 0;
+    int owned = S.has_owner;
+    S.has_owner = 0;
     /* strongest first (insertion sort keeps equal ones in order) */
     for (int i = 1; i < S.count; i++) {
         pw_net_t t = S.nets[i];
@@ -366,6 +395,12 @@ static void scan_finish(void)
     char line[48];
     snprintf(line, sizeof line, "scan: %d networks", S.count);
     plat_log(line);
+    if (S.for_setup) {
+        S.for_setup = 0;
+        pw_setup_scan_done(S.nets, S.count);
+    }
+    if (!owned)
+        return;
     if (S.who.text) {
         pw_text_scan_done(S.nets, S.count);
         return;
@@ -565,18 +600,49 @@ uint64_t pw_data_sent_total(void)
 
 void pw_req_scan(pw_who_t w)
 {
+    if (S.running && !S.has_owner) {
+        S.who = w;                      /* setup's scan runs: its list is this one's too */
+        S.has_owner = 1;
+        return;
+    }
     if (G.active || W.req || W.state == PW_ST_JOINING || S.running) {
         busy(w, PW_T_SCAN);
         return;
     }
     S.count = 0;
     S.who = w;
+    S.has_owner = 1;
     S.start = plat_ms();
     S.running = 1;
     if (plat_wifi_scan_start()) {
         plat_log("scan: the chip didn't start a scan");
         scan_finish();
     }
+}
+
+int pw_scan_running(void)
+{
+    return S.running;
+}
+
+int pw_scan_for_setup(void)
+{
+    if (S.running) {
+        S.for_setup = 1;
+        return 1;
+    }
+    if (G.active || W.req || W.state == PW_ST_JOINING)
+        return 0;
+    S.count = 0;
+    S.has_owner = 0;
+    S.for_setup = 1;
+    S.start = plat_ms();
+    S.running = 1;
+    if (plat_wifi_scan_start()) {
+        plat_log("scan: the chip didn't start a scan");
+        scan_finish();
+    }
+    return 1;
 }
 
 void pw_req_join(pw_who_t w, const uint8_t *ssid, int ssid_len, const uint8_t *pw, int pw_len, int save)
@@ -643,27 +709,34 @@ void pw_req_forget(pw_who_t w)
 static void on_frame(void *ctx, uint8_t type, uint8_t tag, const uint8_t *p, uint16_t n)
 {
     (void)ctx;
-    pw_who_t w = { 0, tag };
+    pw_who_t w = { 0, tag, 0 };
     plat_log_frame(0, type, tag, n);
     switch (type) {
     case PW_T_HELLO: {
-        if (n) {
+        /* protocol 2: the payload may be one byte, the host's newest
+         * protocol. An empty HELLO is a protocol 1 host: it gets 1. */
+        if (n > 1 || (n && (pw_opt_protocol1 || p[0] == 0))) {
             send_error(tag, PW_ERR_PAYLOAD, type);
             break;
         }
-        uint8_t r[32];
+        const char *ver = pw_opt_version ? pw_opt_version : PW_FW_VERSION;
+        uint8_t r[64];
         size_t k = 0;
         r[k++] = 'P';
         r[k++] = 'W';
-        r[k++] = PW_PROTOCOL;
+        r[k++] = (uint8_t)(n == 0 ? 1 : p[0] < PW_PROTOCOL ? p[0] : PW_PROTOCOL);
         put16(r + k, PW_MAX_PAYLOAD);
         k += 2;
-        r[k++] = (uint8_t)strlen(PW_FW_VERSION);
-        memcpy(r + k, PW_FW_VERSION, strlen(PW_FW_VERSION));
-        k += strlen(PW_FW_VERSION);
+        r[k++] = (uint8_t)strlen(ver);
+        memcpy(r + k, ver, strlen(ver));
+        k += strlen(ver);
         r[k++] = (uint8_t)strlen(PW_BOARD);
         memcpy(r + k, PW_BOARD, strlen(PW_BOARD));
         k += strlen(PW_BOARD);
+        if (!pw_opt_protocol1) {
+            put16(r + k, pw_features());
+            k += 2;
+        }
         send_frame(PW_R_HELLO, tag, r, (uint16_t)k);
         break;
     }
@@ -726,6 +799,20 @@ static void on_frame(void *ctx, uint8_t type, uint8_t tag, const uint8_t *p, uin
         else
             pw_req_cancel();
         break;
+    case PW_T_SETUP:
+    case PW_T_SETUP_STOP:
+    case PW_T_BOOTSEL:
+        if (pw_opt_protocol1)
+            send_error(tag, PW_ERR_UNKNOWN, type);
+        else if (type == PW_T_BOOTSEL ? (n != 8 || memcmp(p, PW_BOOTSEL_MAGIC, 8) != 0) : n != 0)
+            send_error(tag, PW_ERR_PAYLOAD, type);
+        else if (type == PW_T_SETUP)
+            pw_setup_start(w);
+        else if (type == PW_T_SETUP_STOP)
+            pw_setup_stop(w);
+        else
+            pw_req_bootsel(w);
+        break;
     default:
         /* only requests get an answer, so two adapters (or an echo)
          * can't talk to each other forever */
@@ -733,6 +820,42 @@ static void on_frame(void *ctx, uint8_t type, uint8_t tag, const uint8_t *p, uin
             send_error(tag, PW_ERR_UNKNOWN, type);
         break;
     }
+}
+
+/* ------------------------------------------------------------------ */
+/* BOOTSEL: the answer goes out, then the adapter restarts in the USB
+ * bootloader, for the cart (or a computer) to write a new UF2 to it */
+
+static uint8_t s_bootsel;
+static uint32_t s_bootsel_at;
+
+void pw_req_bootsel(pw_who_t w)
+{
+    plat_log("bootsel: restarting in the USB bootloader");
+    if (w.text) {
+        pw_out_text("restarting in the USB bootloader: a drive called RP2350 comes up\r\n");
+    } else {
+        uint8_t r = 0;
+        send_frame(PW_R_BOOTSEL, w.tag, &r, 1);
+    }
+    s_bootsel = 1;
+    s_bootsel_at = plat_ms();
+}
+
+static void bootsel_poll(uint32_t now)
+{
+    /* when the answer has gone (or after half a second regardless) */
+    if (s_bootsel && ((s_oq_len == 0 && pw_since(now, s_bootsel_at) >= 50) ||
+                      pw_since(now, s_bootsel_at) >= 500)) {
+        s_bootsel = 0;
+        pw_setup_reset();
+        plat_bootsel();
+    }
+}
+
+uint16_t pw_features(void)
+{
+    return (uint16_t)(PW_FEATURES | (plat_radio_missing() ? PW_FEAT_NO_RADIO : 0));
 }
 
 static void on_byte(void *ctx, uint8_t b)
@@ -791,6 +914,8 @@ void pw_start(void)
     memset(&S, 0, sizeof S);
     memset(&G, 0, sizeof G);
     clear_io();
+    pw_setup_reset();
+    s_bootsel = 0;
     s_led = -1;
     if (pw_tls_init())
         plat_log("tls: setup failed");
@@ -799,6 +924,10 @@ void pw_start(void)
         W.has_saved = 1;
     plat_log(W.has_saved ? "start: a network is saved, joining it" : "start: no network saved");
     W.state = PW_ST_NONE;
+    if (plat_radio_missing()) {
+        plat_log("start: no Wi-Fi chip answered (a Pico 2, not a Pico 2 W?)");
+        W.reason = PW_RS_CHIP;
+    }
     if (W.has_saved)
         join_begin(&W.saved, now);
     status_fill(&W.last_ev, 0);
@@ -812,6 +941,7 @@ void pw_host_reset(void)
         pw_fetch_stop(&F);
         G.active = 0;
     }
+    pw_setup_host_gone();
     clear_io();
 }
 
@@ -840,8 +970,10 @@ void pw_poll(void)
     scan_poll(now);
     wifi_poll(now);
     get_poll(now);
+    pw_setup_poll(now);
     report_changes();
     oq_drain();
+    bootsel_poll(now);
     led_poll(now);
 }
 

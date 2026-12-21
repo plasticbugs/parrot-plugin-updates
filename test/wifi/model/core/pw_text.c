@@ -23,7 +23,10 @@ static const char HELP[] =
     "join NAME PASSWORD      join a network and save it (\"quotes\" for spaces)\r\n"
     "join NAME               an open network\r\n"
     "forget                  leave the network and forget it\r\n"
-    "get URL                 fetch a URL: its status, redirects, length, speed and SHA-256\r\n";
+    "get URL                 fetch a URL: its status, redirects, length, speed and SHA-256\r\n"
+    "setup                   start the setup network, for a phone to pick the Wi-Fi\r\n"
+    "setup stop              stop it\r\n"
+    "bootsel                 restart in the USB bootloader, to put a new UF2 on\r\n";
 
 void pw_text_init(void)
 {
@@ -187,6 +190,51 @@ void pw_text_wifi_event(const pw_status_t *st)
     pw_out_textn(s_line, s_len);    /* what was typed so far */
 }
 
+void pw_text_setup_started(int result, const char *ssid, const char *password, const char *host)
+{
+    if (result == PW_SU_NO_RADIO) {
+        out("no Wi-Fi chip: this is a Pico 2, not a Pico 2 W\r\n");
+    } else if (result != PW_SU_OK) {
+        out("the setup network didn't start\r\n");
+    } else {
+        out("setup network ");
+        out(ssid);
+        out(", password ");
+        out(password);
+        out("\r\njoin it from a phone: its page opens, or go to http://");
+        out(host);
+        out("/\r\n");
+    }
+    prompt();
+}
+
+void pw_text_setup_event(int phase, int reason, int phones, const uint8_t *ssid, int ssid_len)
+{
+    static const char *const words[] = { "stopped", "waiting for a phone", "a phone joined",
+                                         "the page is open", "joining", "online", "the join failed" };
+    char b[48];
+    out("\r\nsetup: ");
+    out(phase >= 0 && phase <= PW_PH_FAILED ? words[phase] : "?");
+    if (ssid_len) {
+        out(", ");
+        out_ssid(ssid, ssid_len);
+    }
+    if (phase == PW_PH_FAILED) {
+        out(" (");
+        out(reason_words(reason));
+        out(")");
+    }
+    if (phase != PW_PH_OFF) {
+        snprintf(b, sizeof b, ", %d phone%s", phones, phones == 1 ? "" : "s");
+        out(b);
+    }
+    out("\r\n");
+    if (!s_waiting) {
+        out("> ");
+        pw_out_textn(s_line, s_len);
+    }
+}
+
 void pw_text_get_redirect(int n, const pw_url_t *u)
 {
     static char b[PW_URL_MAX + PW_HOST_MAX + 32];
@@ -289,7 +337,7 @@ static void run_line(void)
     s_line[s_len] = 0;
     int argc = pw_split(s_line, (int)s_len, argv, 4);
     s_len = 0;
-    pw_who_t w = { 1, 0 };
+    pw_who_t w = { 1, 0, 0 };
     if (argc < 0) {
         out("can't read that: check the quotes\r\n");
         prompt();
@@ -304,7 +352,7 @@ static void run_line(void)
         out(HELP);
         prompt();
     } else if (!strcmp(cmd, "version")) {
-        out("Parrot Wi-Fi " PW_FW_VERSION ", protocol 1, board " PW_BOARD "\r\n");
+        out("Parrot Wi-Fi " PW_FW_VERSION ", protocol 2, board " PW_BOARD "\r\n");
         prompt();
     } else if (!strcmp(cmd, "status")) {
         pw_status_t s;
@@ -329,6 +377,18 @@ static void run_line(void)
     } else if (!strcmp(cmd, "forget")) {
         s_waiting = 1;
         pw_req_forget(w);
+    } else if (!strcmp(cmd, "setup")) {
+        if (argc == 2 && !strcmp(argv[1], "stop")) {
+            pw_setup_stop(w);
+            prompt();
+        } else if (argc == 1) {
+            pw_setup_start(w);
+        } else {
+            out("setup, or setup stop\r\n");
+            prompt();
+        }
+    } else if (!strcmp(cmd, "bootsel")) {
+        pw_req_bootsel(w);
     } else if (!strcmp(cmd, "get")) {
         if (argc != 2) {
             out("get URL\r\n");

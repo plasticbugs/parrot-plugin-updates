@@ -73,6 +73,30 @@ int  plat_tcp_read(int id, uint8_t *buf, int max);
 int  plat_tcp_write(int id, const uint8_t *buf, int len);
 void plat_tcp_close(int id);
 
+/* ---- protocol 2: setup mode, the bootloader, the radio ----
+ * Setup mode is the adapter's own Wi-Fi network for a phone (the Pico 2 W
+ * is an access point, with DHCP and a DNS that answers every name with
+ * itself) and a small web server on port 80 there. The Mac model's
+ * network is pretend: its web server listens on 127.0.0.1. */
+int  plat_radio_missing(void);          /* 1: no Wi-Fi chip answered at the start */
+/* Start the network (WPA2 with this password) and its web server. 0 = up. */
+int  plat_ap_start(const char *ssid, const char *password);
+void plat_ap_stop(void);
+int  plat_ap_clients(void);             /* phones joined now (an ioctl: not every loop) */
+const char *plat_ap_host(void);         /* the web server's address as a browser has it: "192.168.4.1" */
+/* The web server's connections, PLAT_SRV_MAX at most: a new one's id
+ * (0 .. PLAT_SRV_MAX-1), or -1. Read and write as for TCP above; close
+ * sends what was written first. */
+#define PLAT_SRV_MAX 4
+int  plat_srv_accept(void);
+int  plat_srv_read(int id, uint8_t *buf, int max);
+int  plat_srv_write(int id, const uint8_t *buf, int len);
+void plat_srv_close(int id);
+void plat_random(uint8_t *buf, int n);  /* for setup's password */
+void plat_board_id(uint8_t id[8]);      /* for setup's network name */
+/* Restart in the USB bootloader (the Mac model: hang up, as a replug). */
+void plat_bootsel(void);
+
 /* Mac model only: fetch a URL from somewhere else. Write the URL to use
  * into out and return 1, or return 0 to fetch it as it is. */
 int  plat_map_url(const char *url, char *out, int outsz);

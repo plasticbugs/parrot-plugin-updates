@@ -4,7 +4,15 @@
 # on a socket and test/e2e/server.py up (test.sh starts it). The image is
 # cloned to WORK/out/NAME/card.img first (CARD=keep: IMAGE itself is used).
 # CREDS=FILE: the adapter's saved network; CUT=N: the power goes after N card
-# writes. Prints NAME and the run's exit code (3: the power was cut).
+# writes. The Pico (PICO_UF2, test/host/host.c):
+#   NET=after      no adapter at the start: the model is the one that comes
+#                  when the Pico's bootloader has the whole firmware
+#   OLD="OPTIONS"  an older adapter at the start, a second model with these
+#                  options (--protocol1 --fw-version 0.1.0); the first comes
+#                  after its update
+#   PICO=boot|wrong|rp2040   a drive on the hub at the start; STICK=1 a USB stick
+#   REALTIME=1     the console's clock kept to this computer's (a phone acting)
+# Writes NAME's run's exit code to rc (3: the power was cut).
 set -e
 W=${WORK:?WORK}
 name=$1 img=$2 end=$3 script=$4; shift 4
@@ -20,11 +28,23 @@ cd "$out"                                   # (a socket's path must be short: ne
     --map "https://parrotcart.com/=http://127.0.0.1:$port/shop/" \
     --creds "${CREDS:-$out/creds}" --join-ms 30 "$@" > model.out 2>&1 &
 mpid=$!
-i=0; while [ ! -S net.sock ] && [ $i -lt 100 ]; do i=$((i+1)); sleep 0.05 2>/dev/null || sleep 1; done
+opid=
+if [ -n "${OLD:-}" ]; then
+    # shellcheck disable=SC2086
+    "$W/parrotwifi-model" --socket old.sock --log old-model.log \
+        --map "https://plasticbugs.github.io/parrot-cart-plugins/=http://127.0.0.1:$port/site/" \
+        --creds "${CREDS:-$out/creds}" --join-ms 30 --bootsel-log bootsel.log $OLD > old-model.out 2>&1 &
+    opid=$!
+fi
+i=0; while { [ ! -S net.sock ] || { [ -n "$opid" ] && [ ! -S old.sock ]; }; } && [ $i -lt 100 ]; do i=$((i+1)); sleep 0.05 2>/dev/null || sleep 1; done
+net=net.sock after=
+if [ "${NET:-}" = after ]; then net= after=net.sock; fi
+if [ -n "$opid" ]; then net=old.sock after=net.sock; fi
 set +e
-PC_CARD=$card PC_NET=net.sock PC_OUT=$out PC_END=$end PC_WALL=${WALL:-300} PC_SCRIPT="$script" \
-    env ${CUT:+PC_CUT_WRITES=$CUT} "$W/updates-host" > screen.txt 2> stderr.txt
+PC_CARD=$card PC_NET=$net PC_NET_AFTER=$after PC_OUT=$out PC_END=$end PC_WALL=${WALL:-300} PC_SCRIPT="$script" \
+    env ${CUT:+PC_CUT_WRITES=$CUT} ${PICO:+PC_PICO=$PICO} ${STICK:+PC_STICK=$STICK} ${REALTIME:+PC_REALTIME=$REALTIME} \
+    "$W/updates-host" > screen.txt 2> stderr.txt
 rc=$?
 set -e
-kill $mpid 2>/dev/null; wait $mpid 2>/dev/null || true
+kill $mpid $opid 2>/dev/null; wait $mpid 2>/dev/null || true; [ -z "$opid" ] || wait "$opid" 2>/dev/null || true
 echo "$rc" > rc

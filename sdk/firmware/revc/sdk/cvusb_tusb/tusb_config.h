@@ -9,7 +9,7 @@
 #endif
 
 // ---- a host: pads, keyboards, mice, MIDI devices, through hubs ---------------
-#if CVUSB_PADS || CVUSB_KEYBOARD || CVUSB_MOUSE || CVUSB_MIDI_IN || CVUSB_NET
+#if CVUSB_PADS || CVUSB_KEYBOARD || CVUSB_MOUSE || CVUSB_MIDI_IN || CVUSB_NET || CVUSB_PICO_UF2
 #define CFG_TUH_ENABLED             1
 #define CFG_TUH_MAX_SPEED           OPT_MODE_FULL_SPEED
 #define CFG_TUH_ENUMERATION_BUFSIZE 1024    // configuration and HID report descriptors
@@ -46,6 +46,13 @@
 #define CFG_TUH_CDC_RX_EPSIZE       512
 #define CFG_TUH_CDC_TX_BUFSIZE      512
 #define CFG_TUH_CDC_LINE_CONTROL_ON_ENUM 0x03
+#endif
+
+// PICO_UF2: drives, for a Pico 2's USB bootloader (cvusb_pico.c, cvpico.h).
+// TinyUSB's mass storage host; one LUN is all the bootloader has.
+#if CVUSB_PICO_UF2
+#define CFG_TUH_MSC                 1
+#define CFG_TUH_MSC_MAXLUN          1
 #endif
 #endif
 

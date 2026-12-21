@@ -67,6 +67,8 @@ enum {
     CVNET_E_STOPPED = -12,              // cvnet_get(): the plugin's function said stop
     CVNET_E_CANCELLED = -13,            // cvnet_cancel()
     CVNET_E_TOO_BIG = -14,              // cvnet_get(): more than max bytes
+    CVNET_E_NO_RADIO = -15,             // the adapter is a Pico 2 with no Wi-Fi chip: it needs a Pico 2 W
+    CVNET_E_OLD = -16,                  // the adapter's firmware is too old for that (protocol 1)
 };
 
 // ---- the adapter and its Wi-Fi --------------------------------------------------------
@@ -157,6 +159,7 @@ void cvnet_cancel(void);
 
 enum {                                  // cvnet_job_t.kind
     CVNET_JOB_NONE, CVNET_JOB_SCAN, CVNET_JOB_JOIN, CVNET_JOB_FORGET, CVNET_JOB_GET, CVNET_JOB_FILE,
+    CVNET_JOB_SETUP, CVNET_JOB_SETUP_STOP, CVNET_JOB_BOOTSEL,
 };
 enum {                                  // cvnet_job_t.phase, for a fetch
     CVNET_PHASE_ASKING,                 // asked, nothing back yet
@@ -189,6 +192,62 @@ int cvnet_job(cvnet_job_t *j);
 // Plain words for a request's end ("The password is wrong."), for the
 // screen: under 80 characters, upper and lower case.
 const char *cvnet_words(int result, const cvnet_job_t *j);
+
+// ---- protocol 2: features, setup from a phone, the bootloader ------------------------
+// cvnet.c asks the adapter for protocol 2 (Parrot Wi-Fi 0.2.0 and later)
+// and takes protocol 1 from an older one, which has none of what follows
+// (its requests end with CVNET_E_OLD at once).
+
+// The protocol the adapter speaks: 1 or 2, 0 with none.
+int cvnet_adapter_protocol(void);
+
+#define CVNET_FEAT_SETUP    0x0001u     // cvnet_setup_start()
+#define CVNET_FEAT_BOOTSEL  0x0002u     // cvnet_bootsel()
+#define CVNET_FEAT_NO_RADIO 0x0004u     // no Wi-Fi chip answered: a Pico 2, not a Pico 2 W
+// The adapter's features (CVNET_FEAT_*), 0 with none or a protocol 1 one.
+uint16_t cvnet_adapter_features(void);
+
+// Setup mode: the adapter starts a Wi-Fi network of its own (WPA2, its
+// password made fresh each time) for a phone to join. The phone's sign-in
+// page opens by itself and lists the networks; the user picks one there,
+// types its password on the phone, and the adapter joins it and saves it.
+// The password the user types never comes to the cart. A request: it ends
+// with 0 once setup's network is up (cvnet_setup() then has its name and
+// password, for the screen and a QR code), CVNET_E_NO_RADIO, or CVNET_E_OLD.
+// Setup stops by itself 10 seconds after the adapter is online, after 15
+// minutes, and when the plugin ends (the adapter sees the cart go).
+int cvnet_setup_start(void);
+// Stop it (a request, a moment).
+int cvnet_setup_stop(void);
+
+enum {                                  // cvnet_setup_t.phase
+    CVNET_SETUP_OFF = 0,                // not running
+    CVNET_SETUP_WAITING = 1,            // the network is up, no phone on it yet
+    CVNET_SETUP_PHONE = 2,              // a phone joined it
+    CVNET_SETUP_PAGE = 3,               // the setup page is open on the phone
+    CVNET_SETUP_JOINING = 4,            // joining the network picked (ssid)
+    CVNET_SETUP_ONLINE = 5,             // online through ssid: setup ends in 10 seconds
+    CVNET_SETUP_FAILED = 6,             // the join failed: why (CVNET_WHY_*); the page asks again
+};
+typedef struct {
+    uint8_t phase;                      // CVNET_SETUP_*
+    uint8_t why;                        // FAILED: CVNET_WHY_*
+    uint8_t phones;                     // phones on setup's network
+    char network[33];                   // setup's own network: its name ("ParrotCart-AB12")
+    char password[13];                  // and its password (only ever this one comes to the cart)
+    char page[24];                      // the setup page's address ("192.168.4.1")
+    char ssid[33];                      // JOINING, ONLINE, FAILED: the network being joined
+} cvnet_setup_t;
+// Setup as the adapter last told it: true while it runs. *s is always
+// filled (phase OFF once it has stopped, with the last ssid kept).
+bool cvnet_setup(cvnet_setup_t *s);
+
+// Restart the adapter in the RP2350's USB bootloader, for a new firmware
+// (cvpico.h, PICO_UF2, writes it). A request: it ends with 0 when the
+// adapter has answered; it then leaves the hub and the bootloader's drive
+// comes in its place. CVNET_E_OLD if the adapter can't (Parrot Wi-Fi
+// 0.1.0: its button, held while it is plugged in, does the same).
+int cvnet_bootsel(void);
 
 #ifdef __cplusplus
 }

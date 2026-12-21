@@ -78,6 +78,10 @@ int card_rename(const char *dir, const char *from, const char *to);
 int card_mkdirs(const char *path);                       // "/PLUGINS/ARCADE", each level found or made
 // a file's first 512 bytes, and its size
 bool card_head(const char *dir, const char *name, uint8_t out[512], uint32_t *size);
+// A file opened to read any sector of it (the Wi-Fi firmware at the end of
+// UPDATES.CVP), with the copy's second open file: not while a job runs.
+bool card_ro_open(const char *dir, const char *name, uint32_t *size);
+bool card_ro_read(uint32_t sector, uint8_t out[512]);
 
 // ---- the job: checking, copying, putting a plugin in place ---------------------------
 // One job at a time, run a few sectors a call by card_job_step(): CARD_BUSY

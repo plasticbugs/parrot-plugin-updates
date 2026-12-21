@@ -33,7 +33,8 @@ their original licenses:
 | `lib/nescv/` | the NES plugin's picture encoder, from [parrot-plugin-nes](https://github.com/plasticbugs/parrot-plugin-nes) (dfd06f5, the Parrot Cart contributors), with the Neo Geo Pocket Color plugin's additions (a band over some columns, `NESCV_FAST_KEYS`, pixels that are colours already) | LGPL 2.1 (`lib/nescv/LICENSE`) |
 | `lib/tms9918/` | the MSX plugin's TMS9918A and its mirror on the console, from [parrot-plugin-msx](https://github.com/plasticbugs/parrot-plugin-msx) (1909886, `src/tms.c` and `src/mirror.c`, the Parrot Cart contributors), made general for any machine with the chip | MIT (each file's header); the MSX plugin as a whole is GPL-3.0 |
 | `lib/ay2sn/` | the MSX plugin's sound on the console's SN76489, from [parrot-plugin-msx](https://github.com/plasticbugs/parrot-plugin-msx) (1909886, `src/sound.c`, the Parrot Cart contributors), made general for any AY, SCC or SN76489 | MIT (each file's header); the MSX plugin as a whole is GPL-3.0 |
-| `test/wifi/model/` | the Parrot Wi-Fi adapter's code and its model for this computer, from parrot-wifi (291fbd7, the Parrot Cart contributors). The model is built with mbedTLS (Apache 2.0) when it is installed; the repository doesn't include it | MIT (`test/wifi/model/LICENSE`) |
+| `test/wifi/model/` | the Parrot Wi-Fi adapter's code and its model for this computer, from parrot-wifi (0506f18 on its setup branch, Parrot Wi-Fi 0.2.0, the Parrot Cart contributors). The model is built with mbedTLS (Apache 2.0) when it is installed; the repository doesn't include it | MIT (`test/wifi/model/LICENSE`) |
+| `pico/PARROTWIFI.UF2` | Parrot Wi-Fi 0.2.0, the adapter's firmware, built from parrot-wifi (0506f18, the Parrot Cart contributors) and carried at the end of `UPDATES.CVP` (`pico/uf2.py`). It contains the Raspberry Pi Pico SDK, TinyUSB, cyw43-driver with the CYW43439's firmware, lwIP, Mbed TLS, and pico-examples' dhcpserver (from MicroPython) and dnsserver | Parrot Wi-Fi: MIT. The parts: BSD 3-Clause, MIT, Raspberry Pi's cyw43 licence, BSD 3-Clause, Apache 2.0, MIT and BSD 3-Clause, each text in `pico/NOTICES.txt` |
 | `cmake/pico_sdk_import.cmake` | from the [Raspberry Pi Pico SDK](https://github.com/raspberrypi/pico-sdk) | BSD 3-Clause |
 | `tools/licenses/GPL-2.0.txt`, `GPL-3.0.txt`, `LGPL-2.1.txt` | the GNU licenses, as the [Free Software Foundation](https://www.gnu.org/licenses/) publishes them | verbatim copies, as each text allows |
 | `tools/licenses/Apache-2.0.txt` | the Apache License 2.0, as the [Apache Software Foundation](https://www.apache.org/licenses/) publishes it | verbatim copy |
@@ -48,6 +49,9 @@ credits (`docs/release-checklist.md`). A plugin written in Lua (`docs/lua.md`)
 also contains Lua (MIT).
 
 The 8x8 screen font's letter shapes come from the 1982 arcade game Mr. Do!
+
+`src/qr.c`, the Wi-Fi setup screen's QR code, is Online Updater's own
+(MIT), written from the QR code standard (ISO/IEC 18004).
 
 ## The plugin template's license
 

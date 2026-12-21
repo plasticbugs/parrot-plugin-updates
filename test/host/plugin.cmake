@@ -9,7 +9,7 @@
 #   plugin_read(DIR FEATURES_VAR ID_VAR NAME_VAR)
 #       FEATURES_VAR  the USB features cvcart_features() turns on, as a list
 #                     of CVUSB_<FEATURE>=1 (PADS KEYBOARD MOUSE MIDI_IN
-#                     MIDI_OUT MIDI_TIMED NET; PSRAM and CARD need no switch,
+#                     MIDI_OUT MIDI_TIMED NET PICO_UF2; PSRAM and CARD need no switch,
 #                     but NET with CARD is CVNET_CARD=1 too), and
 #                     CVF_CTRL2=1 if parrotcart_frames() has CONTROLLER2
 #                     (or there's a cvframes_controller2()), and
@@ -49,7 +49,7 @@
 # Comments are left out. The last cvcart_features() in the file counts,
 # and only the words written in it: a feature in a ${VARIABLE} isn't seen.
 
-set(PLUGIN_USB_FEATURES PADS KEYBOARD MOUSE MIDI_IN MIDI_OUT MIDI_TIMED NET)
+set(PLUGIN_USB_FEATURES PADS KEYBOARD MOUSE MIDI_IN MIDI_OUT MIDI_TIMED NET PICO_UF2)
 # defines that change what a plugin does, not only how the chip builds it:
 # wherever the CMakeLists.txt gives one (target_compile_definitions(), a
 # source's COMPILE_DEFINITIONS), the builds here define it for every file

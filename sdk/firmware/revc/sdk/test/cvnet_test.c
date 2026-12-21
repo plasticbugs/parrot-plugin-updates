@@ -6,6 +6,9 @@
 // too big, one the plugin stops, one with a 404, the adapter pulled out
 // mid-fetch and plugged in again, frames with a bad CRC and garbage between
 // frames, late replies to an old request, and an adapter that goes silent.
+// Protocol 2: HELLO [2] to an old adapter (bad payload, then an empty HELLO)
+// and to a new one (its features), setup's start, events and stop, no
+// radio, and BOOTSEL with its magic.
 // The card's side (cvnet_get_file) is tried in the kit's models, on card
 // images, with the adapter's own model.
 #include <stdio.h>
@@ -30,6 +33,11 @@ static uint8_t from_cart[4096];
 static uint32_t fc_len;
 static bool answers = true;             // a device that is an adapter
 static bool garbage;                    // bytes between frames, and a frame with a bad CRC, before each reply
+static int proto = 1;                   // the fake's protocol: 1 is Parrot Wi-Fi 0.1.0
+static uint16_t features = 0x0003;      // protocol 2's HELLO features
+static int hellos_with_payload, hellos_empty;
+static int setups, setup_stops, bootsels;
+static uint8_t bootsel_magic[8];
 
 // what the fake does with a GET
 static const uint8_t *body;
@@ -91,9 +99,47 @@ static void fake_request(uint8_t type, uint8_t tag, const uint8_t *p, uint16_t l
     switch (type) {
     case 1: {                                       // HELLO
         if (!answers) return;
-        const uint8_t h[] = {'P', 'W', 1, 0x00, 0x04, 5, '0', '.', '1', '.', '0', 4, 't', 'e', 's', 't'};
+        if (len) hellos_with_payload++;
+        else hellos_empty++;
+        if (proto == 1) {
+            if (len) {                              // 0.1.0: bad payload
+                r[0] = 2, r[1] = 1;
+                return reply(0xFF, tag, r, 2);
+            }
+            const uint8_t h[] = {'P', 'W', 1, 0x00, 0x04, 5, '0', '.', '1', '.', '0', 4, 't', 'e', 's', 't'};
+            return reply(0x81, tag, h, sizeof h);
+        }
+        const uint8_t pr = len ? (p[0] < 2 ? p[0] : 2) : 1;
+        const uint8_t h[] = {'P', 'W', pr, 0x00, 0x04, 5, '0', '.', '2', '.', '0', 4, 't', 'e', 's', 't',
+                             (uint8_t)features, (uint8_t)(features >> 8)};
         return reply(0x81, tag, h, sizeof h);
     }
+    case 9: {                                       // SETUP
+        if (proto == 1) { r[0] = 1, r[1] = type; return reply(0xFF, tag, r, 2); }
+        setups++;
+        if (features & 4) {
+            r[0] = 1, r[1] = 0, r[2] = 0, r[3] = 0;
+            return reply(0x89, tag, r, 4);
+        }
+        static const uint8_t ok[] = {0, 15, 'P', 'a', 'r', 'r', 'o', 't', 'C', 'a', 'r', 't', '-', 'A', 'B', '1', '2',
+                                     8, 'k', 'q', '7', 'm', 'x', '2', 'p', 'a', 11, '1', '9', '2', '.', '1', '6', '8',
+                                     '.', '4', '.', '1'};
+        reply(0x89, tag, ok, sizeof ok);
+        static const uint8_t ev[] = {1, 0, 0, 0};
+        return reply(0xC3, 0, ev, sizeof ev);
+    }
+    case 10:                                        // SETUP_STOP
+        setup_stops++;
+        r[0] = 0;
+        reply(0x8A, tag, r, 1);
+        r[0] = 0, r[1] = 0, r[2] = 0, r[3] = 0;
+        return reply(0xC3, 0, r, 4);
+    case 11:                                        // BOOTSEL
+        if (len != 8 || memcmp(p, "BOOTSEL!", 8)) { r[0] = 2, r[1] = type; return reply(0xFF, tag, r, 2); }
+        bootsels++;
+        memcpy(bootsel_magic, p, 8);
+        r[0] = 0;
+        return reply(0x8B, tag, r, 1);
     case 2:                                         // STATUS
         return reply(0x82, tag, r, status_block(r));
     case 3: {                                       // SCAN
@@ -416,6 +462,82 @@ static void test_silent(void) {
     answers = true;
 }
 
+static void test_protocol2(void) {
+    // the old adapter above: HELLO [2] first, then an empty one
+    CHECK(hellos_with_payload >= 1 && hellos_empty >= 1);
+    CHECK(cvnet_adapter_protocol() == 0 || cvnet_adapter_protocol() == 1);
+    plug(false);
+    run(5);
+    proto = 1;
+    plug(true);
+    run(50);
+    CHECK(cvnet_adapter() && cvnet_adapter_protocol() == 1 && cvnet_adapter_features() == 0);
+    CHECK(cvnet_setup_start() == CVNET_E_OLD && cvnet_bootsel() == CVNET_E_OLD);
+    CHECK(setups == 0 && bootsels == 0);
+
+    // a new one
+    proto = 2;
+    hellos_with_payload = hellos_empty = 0;
+    plug(false);
+    run(5);
+    plug(true);
+    run(50);
+    CHECK(cvnet_adapter() && cvnet_adapter_protocol() == 2 && cvnet_adapter_features() == 3);
+    CHECK(!strcmp(cvnet_adapter_version(), "0.2.0") && hellos_empty == 0);
+    cvnet_setup_t su;
+    CHECK(!cvnet_setup(&su) && su.phase == CVNET_SETUP_OFF);
+    cvnet_job_t j;
+    CHECK(cvnet_setup_start() == CVNET_BUSY);
+    CHECK(wait_job(100, &j) == CVNET_OK && j.kind == CVNET_JOB_SETUP);
+    run(2);
+    CHECK(cvnet_setup(&su) && su.phase == CVNET_SETUP_WAITING && !strcmp(su.network, "ParrotCart-AB12") &&
+          !strcmp(su.password, "kq7mx2pa") && !strcmp(su.page, "192.168.4.1"));
+    // the phone, the page, the join
+    static const uint8_t ev1[] = {3, 0, 1, 0};
+    reply(0xC3, 0, ev1, sizeof ev1);
+    run(2);
+    CHECK(cvnet_setup(&su) && su.phase == CVNET_SETUP_PAGE && su.phones == 1);
+    static const uint8_t ev2[] = {6, 2, 1, 9, 'P', 'a', 'r', 'r', 'o', 't', 'N', 'e', 't'};
+    reply(0xC3, 0, ev2, sizeof ev2);
+    run(2);
+    CHECK(cvnet_setup(&su) && su.phase == CVNET_SETUP_FAILED && su.why == CVNET_WHY_PASSWORD && !strcmp(su.ssid, "ParrotNet"));
+    static const uint8_t ev3[] = {5, 0, 1, 9, 'P', 'a', 'r', 'r', 'o', 't', 'N', 'e', 't'};
+    reply(0xC3, 0, ev3, sizeof ev3);
+    run(2);
+    CHECK(cvnet_setup(&su) && su.phase == CVNET_SETUP_ONLINE);
+    static const uint8_t ev4[] = {0, 0, 0, 0};
+    reply(0xC3, 0, ev4, sizeof ev4);
+    run(2);
+    CHECK(!cvnet_setup(&su) && su.phase == CVNET_SETUP_OFF && !strcmp(su.ssid, "ParrotNet") && !su.password[0]);
+    // started again, and stopped
+    CHECK(cvnet_setup_start() == CVNET_BUSY && wait_job(100, &j) == CVNET_OK);
+    CHECK(cvnet_setup_stop() == CVNET_BUSY && wait_job(100, &j) == CVNET_OK && setup_stops == 1);
+    run(2);
+    CHECK(!cvnet_setup(&su) && su.phase == CVNET_SETUP_OFF);
+    // BOOTSEL: the magic, and then the adapter goes
+    CHECK(cvnet_bootsel() == CVNET_BUSY && wait_job(100, &j) == CVNET_OK && j.kind == CVNET_JOB_BOOTSEL);
+    CHECK(bootsels == 1 && !memcmp(bootsel_magic, "BOOTSEL!", 8));
+    plug(false);
+    run(5);
+    CHECK(!cvnet_adapter() && cvnet_adapter_features() == 0 && cvnet_adapter_protocol() == 0);
+    CHECK(cvnet_bootsel() == CVNET_E_NO_ADAPTER);
+
+    // a Pico 2 with no radio
+    features = 0x0007;
+    plug(true);
+    run(50);
+    CHECK(cvnet_adapter() && (cvnet_adapter_features() & CVNET_FEAT_NO_RADIO));
+    CHECK(cvnet_setup_start() == CVNET_E_NO_RADIO);
+    CHECK(!strcmp(cvnet_words(CVNET_E_NO_RADIO, NULL), "This Pico has no Wi-Fi. You need a Pico 2 W."));
+    features = 0x0003;
+    // and the old protocol for the rest
+    proto = 1;
+    plug(false);
+    run(5);
+    plug(true);
+    run(50);
+}
+
 int main(void) {
     test_find();
     test_events();
@@ -424,6 +546,7 @@ int main(void) {
     test_unplug();
     test_cancel_and_late();
     test_silent();
+    test_protocol2();
     printf("cvnet_test: %d checks, %d failed\n", checks, fails);
     return fails != 0;
 }

@@ -12,11 +12,24 @@
 // says the cart's firmware is older than the site's, it offers
 // PARROTCART.UF2 for the card's root, for the menu to install.
 //
-// The Wi-Fi screen lists the networks in range. The password is typed on an
-// on-screen keyboard, or on a USB keyboard on the hub. The adapter keeps
-// the network in its own flash, never on the card.
+// Wi-Fi setup, from a phone or on the TV. With Parrot Wi-Fi 0.2.0 and later
+// the adapter starts a Wi-Fi network of its own: the screen shows its name,
+// password and a QR code for a phone's camera, the phone's sign-in page
+// lists the networks, and the person picks theirs and types its password
+// there. That password goes from the phone to the adapter and never comes
+// to the cart. Or, on the TV, the networks in range are listed and the
+// password is typed on an on-screen keyboard or a USB keyboard on the hub.
+// The adapter keeps the network in its own flash, never on the card.
 //
-// Made with the kit's tools/new-plugin.py, and the SDK's NET (cvnet.h).
+// The adapter itself. A new Raspberry Pi Pico 2 W plugged into the hub
+// comes up in its USB bootloader, and the app offers to put Parrot Wi-Fi on
+// it: the firmware travels at the end of the app's own UPDATES.CVP
+// (pico/uf2.py), and PICO_UF2 (cvpico.h) writes it, to that bootloader and
+// nothing else. An adapter older than that firmware is offered the update:
+// it restarts in its bootloader when asked (BOOTSEL), or with its button.
+//
+// Made with the kit's tools/new-plugin.py, and the SDK's NET (cvnet.h) and
+// PICO_UF2 (cvpico.h).
 #include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
@@ -27,6 +40,7 @@
 #include "cvinput.h"
 #include "cvkernel.h"
 #include "cvnet.h"
+#include "cvpico.h"
 #include "cvscreen.h"
 #include "cvsd.h"
 #include "cvusb.h"
@@ -34,7 +48,10 @@
 #include "rom_image.h"
 
 #include "card.h"
+#include "firmware.h"
+#include "qr.h"
 #include "reg.h"
+#include "sha256.h"
 
 #define NAME "Online Updater"
 #ifndef SITE                            // (the tests point it at a copy of the site)
@@ -66,20 +83,26 @@ static void blank(int from, int to) {
 }
 
 // s on two rows, cut at a space
-static void wrap2(int row, uint8_t fg, const char *s) {
-    char a[COLS + 1] = "", b[COLS + 1] = "";
-    const int n = (int)strlen(s);
-    if (n <= COLS) {
-        snprintf(a, sizeof a, "%s", s);
-    } else {
-        int cut = COLS;
-        while (cut > 0 && s[cut] != ' ') cut--;
-        if (!cut) cut = COLS;
-        snprintf(a, sizeof a, "%.*s", cut, s);
-        snprintf(b, sizeof b, "%s", s + cut + (s[cut] == ' '));
+static void wrapat(int row, int nrows, int col, uint8_t fg, const char *s);
+static void wrap2(int row, uint8_t fg, const char *s) { wrapat(row, 2, 0, fg, s); }
+
+// s on nrows rows from column col, cut at spaces and at a \n (the rows'
+// first columns blank)
+static void wrapat(int row, int nrows, int col, uint8_t fg, const char *s) {
+    const int w = COLS - col;
+    for (int r = 0; r < nrows; r++) {
+        const int nl = (int)strcspn(s, "\n");
+        int cut = nl;
+        if (nl > w) {
+            cut = w;
+            while (cut > 0 && s[cut] != ' ') cut--;
+            if (!cut) cut = w;
+        }
+        say(row + r, fg, C_BLACK, "%*s%.*s", col, "", cut, s);
+        s += cut;
+        if (*s == '\n') s++;
+        while (*s == ' ') s++;
     }
-    say(row, fg, C_BLACK, "%s", a);
-    say(row + 1, fg, C_BLACK, "%s", b);
 }
 
 // ---- input: the controller, and a USB keyboard ----------------------------------------------
@@ -144,6 +167,26 @@ static void key_in(const cvkey_t *k) {
 // ---- the adapter ------------------------------------------------------------------------------
 static cvnet_wifi_t wifi;
 
+static const char *const W_NO_RADIO = "This Pico has no Wi-Fi.\nYou need a Pico 2 W.";
+
+// cvpico_words(), cut where the TV's rows read well
+static const char *drive_words(int st) {
+    if (st == CVPICO_NOT_RP2350) return "This drive isn't a Pico 2. We left it\nalone.";
+    if (st == CVPICO_RP2040) return "This is an older Pico. Use a Pico 2 W.";
+    if (st == CVPICO_LOST) return "The Pico was unplugged before the end.\nPlug it in again to go on.";
+    return cvpico_words(st);
+}
+
+// a Pico 2 with no Wi-Fi chip: not a Pico 2 W
+static bool no_radio(void) { return cvnet_adapter() && (cvnet_adapter_features() & CVNET_FEAT_NO_RADIO); }
+// setup from a phone: Parrot Wi-Fi 0.2.0 and later
+static bool has_setup(void) { return cvnet_adapter() && (cvnet_adapter_features() & CVNET_FEAT_SETUP) && !no_radio(); }
+// the adapter's firmware is older than the one this app carries
+static bool adapter_old(void) {
+    const char *v = cvnet_adapter_version();
+    return cvnet_adapter() && v[0] && vercmp(v, PW_UF2_VERSION) < 0 && !no_radio();
+}
+
 static const char *bars(int rssi) {
     return rssi >= -55 ? "****" : rssi >= -65 ? "*** " : rssi >= -75 ? "**  " : "*   ";
 }
@@ -152,6 +195,7 @@ static const char *bars(int rssi) {
 static const char *wifi_short(void) {
     static char s[40];
     if (!cvnet_adapter()) return "No adapter";
+    if (no_radio()) return "Not a Pico 2 W";
     switch (wifi.state) {
     case CVNET_WIFI_ONLINE: snprintf(s, sizeof s, "%.20s %s", wifi.ssid, bars(wifi.rssi)); return s;
     case CVNET_WIFI_JOINING: return "Joining...";
@@ -164,6 +208,7 @@ static const char *wifi_short(void) {
 static const char *wifi_long(void) {
     static char s[120];
     if (!cvnet_adapter()) return "No Wi-Fi adapter. Plug it into the USB hub.";
+    if (no_radio()) return W_NO_RADIO;
     switch (wifi.state) {
     case CVNET_WIFI_ONLINE: snprintf(s, sizeof s, "Online through %s.", wifi.ssid); return s;
     case CVNET_WIFI_JOINING: snprintf(s, sizeof s, "Joining %s...", wifi.ssid); return s;
@@ -185,7 +230,9 @@ enum {
     M_GET_REG, M_GET_FW,                // the site's lists
     M_LIST,                             // the list, to tick
     M_INSTALL,                          // installing the ticked ones
-    M_WIFI, M_PASSWORD, M_JOINING,      // Wi-Fi setup
+    M_WIFI, M_PASSWORD, M_JOINING,      // Wi-Fi setup on the TV
+    M_SETUP,                            // Wi-Fi setup from a phone (and the TV's, a key away)
+    M_PICO,                             // Parrot Wi-Fi onto a Pico in its USB bootloader
 };
 static int mode, back_to;
 static const char *card_why = "";
@@ -880,17 +927,500 @@ static void show_password(void) {
     blank(18, 19);
 }
 
+// ---- Wi-Fi setup from a phone (Parrot Wi-Fi 0.2.0 and later) ------------------------------------
+// The adapter's own network, its name and password on the screen and in a
+// QR code; the phone's page does the rest, and the TV follows along. Setup
+// stops by itself 10 seconds after the adapter is online, and here when the
+// screen is left.
+static struct {
+    int back;                           // the mode to go back to
+    bool starting, stopping, leave;     // a request out: setup's start, or its stop; leave when it ends
+    bool lost;                          // the adapter went: setup again when it's back
+    int err;                            // the start's result
+    uint32_t online_t;                  // when setup said ONLINE (us, | 1)
+    char qr_net[33], qr_pw[13];         // what the QR code says
+} su;
+static cvnet_setup_t sus;
+static qr_t qr;
+#define QR_COL 19                       // the words beside the code: columns 19 to 39
+
+static void setup_start(void) {
+    const int r = cvnet_setup_start();
+    su.starting = r == CVNET_BUSY;
+    su.err = su.starting ? 0 : r;
+}
+
+static void open_setup(int back) {
+    su.back = back == M_LIST || back == M_NO_CARD ? back : M_WAIT_NET;
+    su.stopping = su.leave = su.lost = false;
+    su.online_t = 0;
+    su.qr_net[0] = 0;
+    qr.size = 0;
+    mode = M_SETUP;
+    status[0] = 0;
+    setup_start();
+}
+
+static void leave_setup_now(void) {
+    mode = su.back;
+    qr.size = 0;
+    status[0] = 0;
+}
+
+// 0: back. Setup's network goes.
+static void leave_setup(void) {
+    if (su.starting) {
+        su.leave = true;                // (its stop, once the start has ended)
+        return;
+    }
+    if (cvnet_setup(&sus) && cvnet_setup_stop() == CVNET_BUSY) {
+        su.stopping = true;
+        return;
+    }
+    leave_setup_now();
+}
+
+static void setup_step(void) {
+    const bool on = cvnet_setup(&sus);
+    if (su.starting || su.stopping) {
+        cvnet_job_t j;
+        const int r = cvnet_job(&j);
+        if (r == CVNET_BUSY) return;
+        if (su.stopping) {
+            su.stopping = false;
+            leave_setup_now();
+            return;
+        }
+        su.starting = false;
+        su.err = r;
+        if (su.leave) {
+            su.leave = false;
+            leave_setup();
+            return;
+        }
+    }
+    if (!cvnet_adapter()) {
+        su.lost = true;
+        qr.size = 0;
+        su.qr_net[0] = 0;
+        return;
+    }
+    if (su.lost) {
+        su.lost = false;
+        setup_start();
+        return;
+    }
+    if (on && sus.network[0] && (strcmp(su.qr_net, sus.network) || strcmp(su.qr_pw, sus.password))) {
+        char t[96];
+        const int n = qr_wifi_text(t, sizeof t, sus.network, sus.password);
+        if (n < 0 || !qr_make(&qr, (const uint8_t *)t, n)) qr.size = 0;
+        snprintf(su.qr_net, sizeof su.qr_net, "%s", sus.network);
+        snprintf(su.qr_pw, sizeof su.qr_pw, "%s", sus.password);
+    }
+    if (sus.phase == CVNET_SETUP_ONLINE) {      // a moment to see it, then on
+        if (!su.online_t) {
+            su.online_t = time_us_32() | 1;
+        } else if (time_us_32() - su.online_t > 3000000u) {
+            leave_setup_now();
+            if (!reg_ok) want_reg = true;
+            set_status(C_LGREEN, "Joined %s. The adapter joins it on its own from now on.", sus.ssid);
+        }
+    }
+}
+
+static void su_event(const ev_t *e) {
+    if (su.stopping) return;
+    if (e->kind == EV_KEY && e->key == 1) {
+        open_wifi();                    // the TV's way; 0 there comes back here
+    } else if (e->kind == EV_KEY && e->key == 2 && !su.starting && cvnet_adapter() && !cvnet_setup(&sus)) {
+        setup_start();
+    } else if ((e->kind == EV_KEY && e->key == 0) || e->kind == EV_ESC) {
+        leave_setup();
+    }
+}
+
+static void show_setup(void) {
+    char s[160];
+    say(1, C_LYELLOW, C_BLACK, "Wi-Fi setup");
+    blank(2, 19);
+    const bool on = cvnet_setup(&sus);
+    if (!cvnet_adapter()) {
+        wrap2(3, C_WHITE, "No Wi-Fi adapter. Plug it into the USB hub.");
+    } else if (no_radio() || su.err == CVNET_E_NO_RADIO) {
+        wrap2(3, C_LRED, W_NO_RADIO);
+    } else if (su.err) {
+        snprintf(s, sizeof s, "%s Press 2 to try again.", cvnet_words(su.err, NULL));
+        wrap2(3, C_LRED, s);
+    } else if (su.starting || (on && !sus.network[0])) {
+        say(3, C_WHITE, C_BLACK, "Starting the setup network...");
+    } else if (!on) {
+        wrap2(3, C_WHITE, "Setup has stopped. Press 2 to start it again.");
+    } else {
+        wrapat(3, 1, QR_COL, C_WHITE, "With your phone:");
+        wrapat(5, 3, QR_COL, C_WHITE, "Scan the code with the camera, or join this network:");
+        wrapat(9, 1, QR_COL, C_LYELLOW, sus.network);
+        wrapat(10, 1, QR_COL, C_WHITE, "Its password:");
+        wrapat(11, 1, QR_COL, C_LYELLOW, sus.password);
+        const cvnet_job_t j = {.kind = CVNET_JOB_JOIN, .why = sus.why};
+        switch (sus.phase) {
+        case CVNET_SETUP_PHONE:
+            snprintf(s, sizeof s, "A phone is on it. If no page opens, open %s in its browser.", sus.page);
+            break;
+        case CVNET_SETUP_PAGE: snprintf(s, sizeof s, "Pick your network on the phone and type its password there."); break;
+        case CVNET_SETUP_JOINING: snprintf(s, sizeof s, "Joining %s...", sus.ssid); break;
+        case CVNET_SETUP_ONLINE: snprintf(s, sizeof s, "Online through %s.", sus.ssid); break;
+        case CVNET_SETUP_FAILED: snprintf(s, sizeof s, "Can't join %s. %s", sus.ssid, cvnet_words(CVNET_E_ADAPTER, &j)); break;
+        default: snprintf(s, sizeof s, "A page opens on the phone. Pick your network there."); break;
+        }
+        wrapat(13, 4, QR_COL, sus.phase == CVNET_SETUP_ONLINE ? C_LGREEN : sus.phase == CVNET_SETUP_FAILED ? C_LRED : C_WHITE, s);
+    }
+    if (cvnet_adapter() && !no_radio()) wrap2(17, C_WHITE, "Or press 1 to pick your network here, with the stick or a USB keyboard.");
+}
+
+// the QR code, black on white with its quiet zone of 4, beside the words
+static void draw_qr(canvas_t *c) {
+    const int px = (qr.size + 8) * 3 <= 111 ? 3 : 2;
+    const int x0 = 8, y0 = 24;
+    canvas_fill(c, x0, y0, (qr.size + 8) * px, (qr.size + 8) * px, C_WHITE);
+    for (int y = 0; y < qr.size; y++)
+        for (int x = 0; x < qr.size;) {
+            if (!qr_dark(&qr, x, y)) {
+                x++;
+                continue;
+            }
+            int run = 1;                // a row's dark run in one go
+            while (x + run < qr.size && qr_dark(&qr, x + run, y)) run++;
+            canvas_fill(c, x0 + (4 + x) * px, y0 + (4 + y) * px, run * px, px, C_BLACK);
+            x += run;
+        }
+}
+
+// ---- a Pico in its USB bootloader: Parrot Wi-Fi onto it ---------------------------------------
+// The firmware is the last PW_UF2_BLOCKS sectors of this app's own .CVP on
+// the card (pico/uf2.py). It is checked against its SHA-256 before anything
+// is written, and again as it goes: the last block, the one that makes the
+// Pico restart, isn't sent unless it all matches, so a Pico given a bad
+// copy stays in its bootloader. cvpico.c writes only to a Pico 2's
+// bootloader (cvpico.h).
+enum {
+    PK_ASK,                             // a Pico in its bootloader: set it up?
+    PK_UPDATE_ASK,                      // the adapter is older than ours: update it?
+    PK_CHECK,                           // reading our copy of the firmware, checking it
+    PK_BOOTSEL,                         // the adapter asked to restart in its bootloader
+    PK_BUTTON,                          // waiting for it to be restarted with its button
+    PK_FIND,                            // waiting for the bootloader (plugged in again)
+    PK_WRITE,                           // writing
+    PK_RESTART,                         // written: waiting for the adapter's hello
+    PK_END,                             // what happened
+};
+static const uint8_t pw_sha[32] = PW_UF2_SHA256;
+static const char *const W_DAMAGED = "The Wi-Fi firmware in UPDATES.CVP on the card is damaged. Copy Online Updater to the card again.";
+static struct {
+    int phase, back;
+    bool update;                        // an adapter's update: no question when its bootloader comes
+    bool declined;                      // "no" to this bootloader: not asked again until it goes
+    bool lost;                          // the Pico was pulled out while it was written
+    int said;                           // the cvpico state last said on the status line
+    int self;                           // card_plugins[]: the .CVP read, -1 none
+    uint32_t first;                     // the firmware's first sector in it
+    uint32_t at;                        // sectors checked; while writing, the next block
+    bool sha_bad;
+    uint32_t t;                         // when the phase started (us)
+    sha256_t sha;
+    char was[17];                       // the adapter's version before
+    char end[120];                      // PK_END: what happened
+    uint8_t end_ink;
+    bool retry;                         // PK_END: fire tries again
+} pk = {.self = -1};
+
+static void pk_phase(int phase) {
+    pk.phase = phase;
+    pk.t = time_us_32();
+}
+
+static uint32_t pk_ms(void) { return (time_us_32() - pk.t) / 1000; }
+
+static void pk_end(uint8_t ink, const char *words, bool retry) {
+    pk_phase(PK_END);
+    snprintf(pk.end, sizeof pk.end, "%s", words);
+    pk.end_ink = ink;
+    pk.retry = retry;
+}
+
+static void open_pico(int phase, bool update) {
+    pk.back = mode == M_LIST || mode == M_NO_CARD ? mode : M_WAIT_NET;
+    pk.update = update;
+    pk.lost = false;
+    snprintf(pk.was, sizeof pk.was, "%s", cvnet_adapter_version());
+    mode = M_PICO;
+    status[0] = 0;
+    pk_phase(phase);
+}
+
+static void close_pico(void) {
+    const int s = cvpico_state();
+    if (s == CVPICO_DONE || s == CVPICO_LOST || s == CVPICO_FAILED) cvpico_again();
+    mode = pk.back;
+    status[0] = 0;
+}
+
+// the next copy of this app on the card with the firmware at its end, from card_plugins[from]
+static bool self_next(int from) {
+    for (int i = from; i < card_n; i++) {
+        const card_plugin_t *cp = &card_plugins[i];
+        if (cp->h.code != CVP_OK || strcmp(cp->h.id, SELF_ID) || cp->size < PW_UF2_SIZE + 512 || (cp->size - PW_UF2_SIZE) % 512)
+            continue;
+        uint32_t size = 0;
+        if (!card_ro_open(card_dirs[cp->dir], cp->file, &size) || size != cp->size) continue;
+        pk.self = i;
+        pk.first = (size - PW_UF2_SIZE) / 512;
+        pk.at = 0;
+        sha256_start(&pk.sha);
+        return true;
+    }
+    pk.self = -1;
+    return false;
+}
+
+// the firmware's blocks for cvpico_write(), checked as they go
+static bool uf2_reader(void *ctx, uint32_t first, uint32_t count, uint8_t *buf) {
+    (void)ctx;
+    if (first == 0) {
+        sha256_start(&pk.sha);
+        pk.at = 0;
+        pk.sha_bad = false;
+    }
+    if (first != pk.at || pk.self < 0) return false;
+    for (uint32_t k = 0; k < count; k++)
+        if (!card_ro_read(pk.first + first + k, buf + 512 * k)) return false;
+    sha256_add(&pk.sha, buf, 512 * count);
+    pk.at = first + count;
+    if (pk.at == PW_UF2_BLOCKS) {       // the last: only if the whole file is ours
+        uint8_t h[32];
+        sha256_end(&pk.sha, h);
+        if (memcmp(h, pw_sha, 32)) {
+            pk.sha_bad = true;
+            return false;
+        }
+    }
+    return true;
+}
+
+static void pico_write_or_find(void) {
+    if (cvpico_state() == CVPICO_READY) {
+        cvpico_write(PW_UF2_BLOCKS, uf2_reader, NULL);
+        pk_phase(PK_WRITE);
+    } else {
+        pk_phase(PK_FIND);
+    }
+}
+
+// the firmware checked: the adapter to its bootloader, or straight on
+static void pico_go(void) {
+    if (pk.update && cvnet_adapter()) {
+        if ((cvnet_adapter_features() & CVNET_FEAT_BOOTSEL) && cvnet_bootsel() == CVNET_BUSY) pk_phase(PK_BOOTSEL);
+        else pk_phase(PK_BUTTON);       // (Parrot Wi-Fi 0.1.0: its button)
+        return;
+    }
+    pico_write_or_find();
+}
+
+static void pico_yes(void) {
+    pk.lost = false;
+    if (ins.self) {
+        pk_end(C_LYELLOW, "Online Updater was just updated. Start it again from the menu first.", false);
+    } else if (!self_next(0)) {
+        pk_end(C_LRED, card_n ? "We can't find Online Updater's own file on the card, with the Wi-Fi firmware in it. Copy UPDATES.CVP to the card again." :
+                                "Put the SD card with Online Updater on it back in the cart first.", false);
+    } else {
+        pk_phase(PK_CHECK);
+    }
+}
+
+static void pico_step(void) {
+    const int s = cvpico_state();
+    switch (pk.phase) {
+    case PK_CHECK: {
+        static uint8_t b[512];
+        for (int k = 0; k < 16 && pk.at < PW_UF2_BLOCKS; k++) {
+            if (!card_ro_read(pk.first + pk.at, b)) {
+                pk.at = UINT32_MAX;
+                break;
+            }
+            sha256_add(&pk.sha, b, 512);
+            pk.at++;
+        }
+        if (pk.at < PW_UF2_BLOCKS) break;
+        uint8_t h[32] = {0};
+        if (pk.at == PW_UF2_BLOCKS) sha256_end(&pk.sha, h);
+        if (pk.at != PW_UF2_BLOCKS || memcmp(h, pw_sha, 32)) {
+            if (!self_next(pk.self + 1)) pk_end(C_LRED, W_DAMAGED, false);
+            break;                      // (another copy: checked next)
+        }
+        pico_go();
+        break;
+    }
+    case PK_BOOTSEL:
+        cvnet_job(NULL);                // (its answer; then it leaves the hub)
+        if (s == CVPICO_READY) pico_write_or_find();
+        else if (pk_ms() > 15000) pk_phase(PK_BUTTON);
+        break;
+    case PK_BUTTON:
+    case PK_FIND:
+        if (s == CVPICO_READY) pico_write_or_find();
+        break;
+    case PK_WRITE:
+        if (s == CVPICO_DONE) {
+            cvpico_again();
+            pk_phase(PK_RESTART);
+        } else if (s == CVPICO_LOST) {
+            cvpico_again();
+            pk.lost = true;
+            pk_phase(PK_FIND);
+        } else if (s == CVPICO_FAILED) {
+            cvpico_again();
+            pk_end(C_LRED, pk.sha_bad ? W_DAMAGED : drive_words(CVPICO_FAILED), !pk.sha_bad);
+        } else if (s != CVPICO_WRITING) {
+            pk_phase(PK_FIND);
+        }
+        break;
+    case PK_RESTART:
+        if (cvnet_adapter()) {
+            char w[120];
+            if (no_radio()) {
+                pk_end(C_LRED, W_NO_RADIO, false);
+            } else if (vercmp(cvnet_adapter_version(), PW_UF2_VERSION) < 0) {
+                snprintf(w, sizeof w, "The adapter still has Parrot Wi-Fi %s. Press fire to try again.", cvnet_adapter_version());
+                pk_end(C_LRED, w, true);
+            } else {
+                if (!pk.update) asked_wifi = false;     // a new adapter: its Wi-Fi setup comes up
+                mode = pk.back;
+                set_status(C_LGREEN, "The adapter has Parrot Wi-Fi %s now.", cvnet_adapter_version());
+            }
+        } else if (s == CVPICO_READY && pk_ms() > 3000) {
+            pk_end(C_LRED, "The Pico didn't start Parrot Wi-Fi. Press fire to try again.", true);
+        } else if (pk_ms() > 20000) {
+            pk_end(C_LRED, "The Pico didn't start as a Wi-Fi adapter. Unplug it and plug it in again.", false);
+        }
+        break;
+    }
+}
+
+static void pico_event(const ev_t *e) {
+    const bool fire = e->kind == EV_FIRE || e->kind == EV_ENTER;
+    const bool no = (e->kind == EV_KEY && e->key == 0) || e->kind == EV_ESC;
+    switch (pk.phase) {
+    case PK_ASK:
+    case PK_UPDATE_ASK:
+        if (fire) pico_yes();
+        else if (no) {
+            if (pk.phase == PK_ASK) pk.declined = true;
+            close_pico();
+        }
+        break;
+    case PK_BUTTON:
+    case PK_FIND:
+        if (no) close_pico();
+        break;
+    case PK_END:
+        if (fire && pk.retry) pico_yes();
+        else if (fire || no) close_pico();
+        break;
+    }
+}
+
+// a bootloader on the hub, seen from the app's main screens
+static void pico_watch(void) {
+    const int s = cvpico_state();
+    if (s == CVPICO_NONE) {
+        pk.declined = false;
+        pk.said = CVPICO_NONE;
+    } else if (s == CVPICO_READY) {
+        if (!pk.declined) open_pico(PK_ASK, false);
+    } else if ((s == CVPICO_NOT_RP2350 || s == CVPICO_RP2040) && pk.said != s) {
+        pk.said = s;
+        set_status(C_LRED, "%s", drive_words(s));
+    } else if (s == CVPICO_DONE || s == CVPICO_LOST || s == CVPICO_FAILED) {
+        cvpico_again();
+    }
+}
+
+static void show_pico(void) {
+    char s[160];
+    say(1, C_LYELLOW, C_BLACK, "%s", pk.update ? "Update the Wi-Fi adapter" : "Set up a Wi-Fi adapter");
+    blank(2, 19);
+    const int st = cvpico_state();
+    switch (pk.phase) {
+    case PK_ASK:
+        wrapat(3, 2, 0, C_WHITE, "A Raspberry Pi Pico is plugged in, ready for new firmware.");
+        wrapat(6, 2, 0, C_LYELLOW, "Set up this Pico as your Wi-Fi adapter?");
+        snprintf(s, sizeof s, "It gets Parrot Wi-Fi %s from the SD card, in under a minute. For Wi-Fi it must be a Pico 2 W.",
+                 PW_UF2_VERSION);
+        wrapat(9, 3, 0, C_GRAY, s);
+        break;
+    case PK_UPDATE_ASK:
+        snprintf(s, sizeof s, "Your adapter has Parrot Wi-Fi %s.\nThe newest here is %s.", pk.was, PW_UF2_VERSION);
+        wrapat(3, 2, 0, C_WHITE, s);
+        wrapat(6, 1, 0, C_LYELLOW, "Update it now?");
+        wrapat(9, 2, 0, C_GRAY, "It keeps your Wi-Fi network. Leave it plugged in until it's done.");
+        break;
+    case PK_CHECK:
+        say(3, C_WHITE, C_BLACK, "Checking the firmware on the card... %u%%",
+            (unsigned)(100u * (pk.at < PW_UF2_BLOCKS ? pk.at : PW_UF2_BLOCKS) / PW_UF2_BLOCKS));
+        break;
+    case PK_BOOTSEL:
+        wrapat(3, 2, 0, C_WHITE, "The adapter is restarting, ready for new firmware...");
+        break;
+    case PK_BUTTON:
+        wrapat(3, 1, 0, C_WHITE, "Unplug the Wi-Fi adapter from the hub.");
+        wrapat(5, 2, 0, C_WHITE, "Hold the button on the Pico while you plug it back in. Then let go.");
+        if (st == CVPICO_NOT_RP2350 || st == CVPICO_RP2040) wrapat(9, 2, 0, C_LRED, drive_words(st));
+        break;
+    case PK_FIND:
+        wrapat(3, 2, 0, pk.lost ? C_LYELLOW : C_WHITE,
+               pk.lost ? drive_words(CVPICO_LOST) : "Plug the Pico into the hub with its button held down, then let go.");
+        if (st == CVPICO_NOT_RP2350 || st == CVPICO_RP2040) wrapat(6, 2, 0, C_LRED, drive_words(st));
+        break;
+    case PK_WRITE:
+        snprintf(s, sizeof s, "Writing Parrot Wi-Fi %s... %u%%", PW_UF2_VERSION,
+                 (unsigned)(100u * cvpico_written() / PW_UF2_BLOCKS));
+        wrapat(3, 2, 0, C_WHITE, s);
+        wrapat(6, 1, 0, C_GRAY, "Leave it plugged in until it's done.");
+        break;
+    case PK_RESTART:
+        wrapat(3, 2, 0, C_LGREEN, "Done. The Pico is restarting...");
+        break;
+    case PK_END:
+        wrapat(3, 4, 0, pk.end_ink, pk.end);
+        break;
+    }
+}
+
+// the progress bar, while writing
+static void draw_bar(canvas_t *c) {
+    const int w = (int)(240u * cvpico_written() / PW_UF2_BLOCKS);
+    canvas_fill(c, 8, 8 * 9 + 1, 240, 6, C_GRAY);
+    if (w) canvas_fill(c, 8, 8 * 9 + 1, w, 6, C_LGREEN);
+}
+
 // ---- the screen, as the mode has it -----------------------------------------------------------------
 static void show(void) {
     if (mode == M_WIFI || mode == M_JOINING) {
         show_wifi();
     } else if (mode == M_PASSWORD) {
         show_password();
+    } else if (mode == M_SETUP) {
+        show_setup();
+    } else if (mode == M_PICO) {
+        show_pico();
     } else {
         const char *w = wifi_short();
         say(1, C_LYELLOW, C_BLACK, "%-*s%s", COLS - (int)strlen(w), NAME, w);
+        char offer[COLS + 1] = "";
+        if (adapter_old()) snprintf(offer, sizeof offer, "4: update the Wi-Fi adapter to %s", PW_UF2_VERSION);
         if (mode == M_LIST || mode == M_INSTALL) {
             show_list();
+            if (mode == M_LIST && offer[0]) say(17, C_LYELLOW, C_BLACK, "%s", offer);
         } else {
             blank(2, 19);
             if (mode == M_NO_CARD) {
@@ -901,7 +1431,8 @@ static void show(void) {
                 show_found(3);
                 wrap2(5, C_WHITE, wifi_long());
                 if (!cvnet_adapter())
-                    wrap2(8, C_GRAY, "The adapter is a Raspberry Pi Pico 2 W with PARROTWIFI.UF2 on it, in a USB hub with power.");
+                    wrapat(8, 3, 0, C_GRAY, "The adapter is a Raspberry Pi Pico 2 W, in a USB hub with power. Plug in a new one and we'll set it up.");
+                if (offer[0]) say(11, C_LYELLOW, C_BLACK, "%s", offer);
             }
         }
     }
@@ -911,6 +1442,11 @@ static void show(void) {
                        mode == M_WIFI ? "Fire: join  2: again  3: forget  0: back" :
                        mode == M_PASSWORD ? "Fire: type  *: delete  #: join  0: back" :
                        mode == M_JOINING ? "" :
+                       mode == M_SETUP ? (cvnet_adapter() && !su.starting && !cvnet_setup(&sus) ? "1: pick it here  2: again  0: back" :
+                                          "1: pick it here  0: back") :
+                       mode == M_PICO ? (pk.phase == PK_ASK || pk.phase == PK_UPDATE_ASK ? "Fire: yes  0: no" :
+                                         pk.phase == PK_BUTTON || pk.phase == PK_FIND ? "0: stop" :
+                                         pk.phase == PK_END ? (pk.retry ? "Fire: try again  0: back" : "Fire: back") : "") :
                        mode == M_NO_CARD ? "1: Wi-Fi  2: try again" : "1: Wi-Fi  2: check again";
     say(22, C_GRAY, C_BLACK, "%s", help);
 }
@@ -944,11 +1480,24 @@ static void event(ev_t e) {
         wifi_event(&e);
         return;
     }
+    if (mode == M_SETUP) {
+        su_event(&e);
+        return;
+    }
+    if (mode == M_PICO) {
+        pico_event(&e);
+        return;
+    }
     if (mode == M_JOINING || mode == M_INSTALL || mode == M_SCAN || mode == M_RECOVER || mode == M_GET_REG ||
         mode == M_GET_FW)
         return;
     if (e.kind == EV_KEY && e.key == 1) {
-        open_wifi();
+        if (has_setup()) open_setup(mode);
+        else open_wifi();
+        return;
+    }
+    if (e.kind == EV_KEY && e.key == 4 && adapter_old()) {
+        open_pico(PK_UPDATE_ASK, true);
         return;
     }
     if (e.kind == EV_KEY && e.key == 2) {
@@ -961,6 +1510,7 @@ static void event(ev_t e) {
 // ---- the step ---------------------------------------------------------------------------------------
 static void step(void) {
     cvnet_wifi(&wifi);
+    if (mode == M_NO_CARD || mode == M_WAIT_NET || mode == M_LIST) pico_watch();
     switch (mode) {
     case M_SCAN: {
         if (!card_scan_step()) break;
@@ -994,9 +1544,10 @@ static void step(void) {
         break;
     }
     case M_WAIT_NET:
-        if (cvnet_adapter() && wifi.state == CVNET_WIFI_NONE && !asked_wifi) {
+        if (cvnet_adapter() && wifi.state == CVNET_WIFI_NONE && !asked_wifi && !no_radio()) {
             asked_wifi = true;          // no network saved yet: the Wi-Fi screen, once
-            open_wifi();
+            if (has_setup()) open_setup(M_WAIT_NET);
+            else open_wifi();
         } else if (want_reg && cvnet_adapter() && wifi.state == CVNET_WIFI_ONLINE) {
             get_registry();
         } else if (!want_reg && reg_ok) {
@@ -1038,6 +1589,12 @@ static void step(void) {
     case M_INSTALL:
         install_step();
         break;
+    case M_SETUP:
+        setup_step();
+        break;
+    case M_PICO:
+        pico_step();
+        break;
     case M_WIFI: {
         if (!scanning && !forgetting) break;
         cvnet_job_t j;
@@ -1066,7 +1623,8 @@ static void step(void) {
             memset(password, 0, sizeof password);       // (the adapter keeps it now)
             pw_len = 0;
             set_status(C_LGREEN, "Joined %s. The adapter joins it on its own from now on.", join_ssid);
-            mode = back_to == M_LIST || back_to == M_NO_CARD ? back_to : M_WAIT_NET;
+            const int b = back_to == M_SETUP ? su.back : back_to;     // (setup's network stops by itself)
+            mode = b == M_LIST || b == M_NO_CARD ? b : M_WAIT_NET;
             if (!reg_ok) want_reg = true;
         } else {
             set_status(C_LRED, "%s", cvnet_words(r, &j));
@@ -1114,6 +1672,8 @@ static void draw(canvas_t *c, bool all, void *ctx) {
             cvfont_char(c, 8 + CVFONT_W * i, 8 * r, s[i], hi ? paper[r] : ink[r], hi ? ink[r] : paper[r]);
         }
     }
+    if (mode == M_SETUP && qr.size) draw_qr(c);
+    if (mode == M_PICO && pk.phase == PK_WRITE) draw_bar(c);
 }
 
 int main(void) {
@@ -1123,7 +1683,7 @@ int main(void) {
     cvin_init(&in);
     cvk_note(NAME);
     blank(0, ROWS - 1);
-    cvusb_start();              // a host: the Wi-Fi adapter and a keyboard, on the hub
+    cvusb_start();              // a host: the Wi-Fi adapter, a Pico's bootloader and a keyboard, on the hub
     card_why = card_mount();
     if (card_why) {
         mode = M_NO_CARD;
@@ -1138,6 +1698,7 @@ int main(void) {
         cvk_task(t);
         cvusb_task();
         cvnet_poll();           // the adapter's answers, and a download's writes to the card
+        cvpico_poll();          // a Pico's bootloader on the hub, and the firmware's blocks to it
         cvkey_t k;
         while (cvusb_key(&k)) key_in(&k);
         int kind;
@@ -1148,7 +1709,8 @@ int main(void) {
             else
                 cvin_report(&in, kind, bits);
         }
-        const bool busy = mode == M_SCAN || mode == M_RECOVER || mode == M_INSTALL;
+        const bool busy = mode == M_SCAN || mode == M_RECOVER || mode == M_INSTALL ||
+                          (mode == M_PICO && (pk.phase == PK_CHECK || pk.phase == PK_WRITE));
         if (busy) step();       // the card's work goes on every pass, a few sectors at a time
         if (t - t_step < 20000) continue;
         t_step = t;

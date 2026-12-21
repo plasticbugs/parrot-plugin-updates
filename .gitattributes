@@ -1,2 +1,4 @@
 # test fixtures compared byte for byte: no CRLF on Windows checkouts
 lua/test/scripts/* -text
+# the Wi-Fi adapter firmware carried in UPDATES.CVP: bytes, never text
+pico/*.UF2 binary

@@ -10,6 +10,7 @@
 typedef struct {
     uint8_t text;
     uint8_t tag;
+    uint8_t setup;      /* the setup page (setup.c) */
 } pw_who_t;
 
 typedef struct {
@@ -33,12 +34,32 @@ typedef struct {
 void pw_out_text(const char *s);
 void pw_out_textn(const char *s, size_t n);
 void pw_status_get(pw_status_t *s);
+void pw_status_peek(pw_status_t *s);   /* without the signal (no ioctl) */
 void pw_req_scan(pw_who_t w);
 void pw_req_join(pw_who_t w, const uint8_t *ssid, int ssid_len, const uint8_t *pw, int pw_len, int save);
 void pw_req_forget(pw_who_t w);
 void pw_req_get(pw_who_t w, uint32_t window, const char *url, size_t n);
 void pw_req_cancel(void);
 int  pw_get_running(void);      /* 0 none, 1 binary, 2 terminal */
+int  pw_send_frame(uint8_t type, uint8_t tag, const uint8_t *p, uint16_t n);
+void pw_req_bootsel(pw_who_t w);
+uint16_t pw_features(void);
+int  pw_scan_running(void);
+/* a scan for setup's page: joins one that runs, else starts one if it
+ * can; 0 if it couldn't (busy: setup asks again later) */
+int  pw_scan_for_setup(void);
+size_t pw_status_block(uint8_t *p, const pw_status_t *s);
+
+/* setup.c: setup mode (PROTOCOL.md "Setup") */
+void pw_setup_reset(void);
+void pw_setup_start(pw_who_t w);
+void pw_setup_stop(pw_who_t w);
+void pw_setup_poll(uint32_t now);
+int  pw_setup_on(void);
+void pw_setup_scan_done(const pw_net_t *nets, int n);
+void pw_setup_busy(void);
+void pw_setup_host_gone(void);
+void pw_setup_join_end(int reason, const uint8_t *ssid, int len);
 
 /* text.c */
 void pw_text_init(void);
@@ -53,6 +74,8 @@ void pw_text_get_head(int status, int64_t length);
 void pw_text_get_end(int result, int status, int32_t detail, uint64_t bytes,
                      uint32_t ms_connect, uint32_t ms_body, const uint8_t sha[32]);
 void pw_text_wifi_event(const pw_status_t *st);
+void pw_text_setup_started(int result, const char *ssid, const char *password, const char *host);
+void pw_text_setup_event(int phase, int reason, int phones, const uint8_t *ssid, int ssid_len);
 
 /* Splits a command line into words in place: spaces separate words,
  * "double quotes" keep spaces, \" and \\ work inside quotes. s needs room

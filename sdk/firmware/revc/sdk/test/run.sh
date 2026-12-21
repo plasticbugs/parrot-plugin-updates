@@ -13,7 +13,12 @@
 #   5. cvnet_test: cvnet.c (NET) against a fake Parrot Wi-Fi adapter: finding
 #      it, scans, joins, fetches in pieces with the window kept, fetches cut,
 #      stopped or too big, a replug, garbage between frames (the card's side
-#      is tried in the kit's models, with the adapter's own model)
+#      is tried in the kit's models, with the adapter's own model), and the
+#      protocol 2 parts: features, setup's start, events and stop, BOOTSEL
+#   5. cvpico_test: cvpico.c (PICO_UF2) against fake drives: a Pico 2's
+#      bootloader written whole, a stick never touched, an RP2040 and a
+#      drive whose INFO_UF2.TXT isn't an RP2350's left alone, the cable
+#      pulled halfway, the last block held back, a block that isn't UF2
 # The parts that need the cart (TinyUSB, the timer, the port's choice) are
 # tried on the console with ../../featuretest. Output in $TMPDIR/sdk-test.
 set -e
@@ -38,4 +43,7 @@ cc -O1 -g -std=c11 -Wall -Wextra -Wno-missing-field-initializers -fsanitize=addr
 cc -O1 -std=c11 -Wall -Wextra -Wno-missing-field-initializers -fsanitize=address,undefined -fno-sanitize-recover=all \
     -I. -Itest/stub test/cvnet_test.c cvnet.c -o "$out/cvnet_test"
 "$out/cvnet_test"
+cc -O1 -std=c11 -Wall -Wextra -Wno-missing-field-initializers -fsanitize=address,undefined -fno-sanitize-recover=all \
+    -I. -Itest/stub test/cvpico_test.c cvpico.c -o "$out/cvpico_test"
+"$out/cvpico_test"
 echo "sdk: all checks passed"

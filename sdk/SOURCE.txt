@@ -1,3 +1,20 @@
+commit 95f7db9578a4a6ab3836985baec1f3d6e2da7052
+date   2026-12-20T22:40:49-08:00
+about  SDK: PICO_UF2, a Pico 2's firmware from the cart; cvnet protocol 2
+copied 2026-12-20 by hand from the commit (the files below)
+
+95f7db9 is the cart's branch picosetup: df29ab1 (net) and one commit.
+PICO_UF2 is cvcart_features(... PICO_UF2): a UF2 written to a Pico 2 in its
+USB bootloader on the hub (cvpico.c/.h, cvpico_pvt.h, cvusb_pico.c, TinyUSB's
+mass storage host in cvusb_tusb/tusb_config.h, cvusb.c/.h, cvplugin.cmake,
+README.md, test/cvpico_test.c, test/run.sh), and cvnet.c/.h speak protocol
+2 (setup from a phone, BOOTSEL, features; test/cvnet_test.c). Plugins
+without PICO_UF2 build the same to the byte. cvnet.c/.h, cvpico*, cvusb_pico.c,
+tusb_config.h and the two tests were copied as they are (the kit's were
+net's); cvusb.c/.h, cvplugin.cmake, README.md and test/run.sh by a three-way
+merge with df29ab1 as the base, which kept the kit's own parts (MIDI_TIMED,
+cvplayers.h, cvmidiq, the cost table).
+
 commit df29ab186b00f50550e752f8ad1578646995f3cc
 date   2026-12-19T07:19:49-08:00
 about  cvnet.h: cvnet_get_file's FULL on FAT past 256 clusters

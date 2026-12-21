@@ -272,7 +272,7 @@ add_executable(parrotsim
   "${KIT}/test/host/tms9918.c"
   "${SDK}/midihello/vdp.c" "${SDK}/sdplayer/fsro.c" "${SDK}/sdk/cvscreen.c" "${SDK}/sdk/swpro.c"
   "${SDK}/sdk/cvusb_keys.c" "${SDK}/sdk/cvusb_midi.c" "${SDK}/sdk/cvmidiq.c" "${SDK}/sdk/cvscale.c"
-  "${SDK}/sdk/cvnet.c"
+  "${SDK}/sdk/cvnet.c" "${SDK}/sdk/cvpico.c"
   $<TARGET_OBJECTS:plugin>)
 if(main_in_cxx)
   target_sources(parrotsim PRIVATE cxxmain.cpp)

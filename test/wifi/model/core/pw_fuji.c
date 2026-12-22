@@ -129,7 +129,7 @@ size_t fn_rx_get(fn_unit_t *u, uint8_t *out, size_t n)
  * 3 a CR LF pair (or a lone CR or LF) to one EOL. */
 size_t fn_rx_put(fn_unit_t *u, const uint8_t *in, size_t n)
 {
-    uint8_t t = u->trans & 3;
+    uint8_t t = u->json ? 0 : u->trans & 3;    /* a reply to parse comes as it is */
     if (t == 0) {
         size_t k = n < fn_rx_free(u) ? n : fn_rx_free(u);
         ring_write(u, in, k);
@@ -241,6 +241,7 @@ static void unit_close(fn_unit_t *u)
     default:
         break;
     }
+    fn_json_free(u);
     u->proto = FN_P_NONE;
     u->id = -1;
     u->net_state = 0;
@@ -266,6 +267,7 @@ void pw_fuji_init(void)
         s_units[i].err = FN_NOT_CONNECTED;
     }
     s_events = 0;
+    fn_json_set_eol(FN_JSON_EOL);
 }
 
 static void units_close_all(void)
@@ -498,6 +500,10 @@ static void cmd_open(fn_unit_t *u, uint8_t mode, uint8_t trans, const uint8_t *p
 
 static void status_of(fn_unit_t *u, uint16_t *waiting, uint8_t *conn, uint8_t *err)
 {
+    if (fn_json_on(u)) {
+        fn_json_status(u, waiting, conn, err);
+        return;
+    }
     *waiting = 0;
     *conn = 0;
     *err = u->err;
@@ -527,7 +533,7 @@ static void status_of(fn_unit_t *u, uint16_t *waiting, uint8_t *conn, uint8_t *e
 
 static int try_status(fn_unit_t *u, uint32_t now)
 {
-    if (u->proto == FN_P_HTTP && fn_http_fired(u) && !fn_http_ready(u) &&
+    if (u->proto == FN_P_HTTP && !fn_json_on(u) && fn_http_fired(u) && !fn_http_ready(u) &&
         pw_since(now, u->pend_since) < FN_HOLD_MS)
         return 0;
     uint16_t w;
@@ -540,7 +546,7 @@ static int try_status(fn_unit_t *u, uint32_t now)
 
 static void cmd_status(fn_unit_t *u, uint32_t now)
 {
-    if (u->proto == FN_P_HTTP) {
+    if (u->proto == FN_P_HTTP && !fn_json_on(u)) {
         int ch = fn_http_channel(u);
         if (ch == FN_CH_BODY || ch == FN_CH_GET_HEADERS)
             fn_http_fire(u, now);
@@ -554,6 +560,18 @@ static int try_read(fn_unit_t *u, uint32_t now)
     size_t want = u->pend_len;
     uint32_t waited = pw_since(now, u->pend_since);
     size_t n = 0;
+    if (fn_json_on(u)) {
+        n = fn_json_read(u, s_buf, want);
+        if (!n) {
+            uint16_t w;
+            uint8_t c, e;
+            fn_json_status(u, &w, &c, &e);
+            nak(u, e == FN_OK ? FN_EOF : e);
+            return 1;
+        }
+        answer(u, 1, FN_OK, s_buf, n);
+        return 1;
+    }
     switch (u->proto) {
     case FN_P_TCP:
         if (u->rx_len < want && u->net_state <= 1 && waited < FN_READ_WAIT_MS)
@@ -620,7 +638,7 @@ static void cmd_read(fn_unit_t *u, uint32_t len, uint32_t now)
     if (len > FN_MAX_REPLY)
         len = FN_MAX_REPLY;     /* the cart asks again for the rest */
     u->pend_len = (uint16_t)len;
-    if (u->proto == FN_P_HTTP) {
+    if (u->proto == FN_P_HTTP && !fn_json_on(u)) {
         int ch = fn_http_channel(u);
         if (ch != FN_CH_BODY && ch != FN_CH_GET_HEADERS) {
             nak(u, FN_WRITE_ONLY);
@@ -752,6 +770,35 @@ static void cmd_dest(fn_unit_t *u, const uint8_t *p, size_t n, uint32_t now)
     try_dest(u, now);
 }
 
+/* PARSE: answers once the whole reply is in and checked */
+static int try_parse(fn_unit_t *u, uint32_t now)
+{
+    fn_json_poll(u);
+    int r = fn_json_parse_result(u);
+    if (r < 0) {
+        if (pw_since(now, u->pend_since) < FN_HOLD_MS)
+            return 0;
+        fn_json_parse_timeout(u);
+        r = fn_json_parse_result(u);
+    }
+    if (r == FN_OK)
+        answer(u, 1, FN_OK, NULL, 0);
+    else
+        nak(u, (uint8_t)r);
+    return 1;
+}
+
+static void cmd_parse(fn_unit_t *u, uint32_t now)
+{
+    int r = fn_json_parse_start(u, now);
+    if (r != FN_OK) {
+        fn_log(u, "parse: the unit isn't in JSON channel mode");
+        nak(u, (uint8_t)r);
+        return;
+    }
+    try_parse(u, now);
+}
+
 static int try_pending(fn_unit_t *u, uint32_t now)
 {
     switch (u->pend) {
@@ -765,6 +812,8 @@ static int try_pending(fn_unit_t *u, uint32_t now)
         return try_close(u, now);
     case FN_C_UDP_DEST:
         return try_dest(u, now);
+    case FN_C_PARSE:
+        return try_parse(u, now);
     default:
         u->pend = 0;
         return 1;
@@ -818,7 +867,9 @@ static void fuji_request(uint8_t tag, const uint8_t *p, uint16_t n)
     u->pend_tag = tag;
     u->pend_since = now;
 
-    switch (cmd) {
+    /* (an adapter acting as one without JSON doesn't know its commands) */
+    int known = pw_has(PW_FEAT_JSON) || (cmd != FN_C_PARSE && cmd != FN_C_QUERY && cmd != FN_C_JSON_PARAM);
+    switch (known ? cmd : -1) {
     case FN_C_OPEN:
         cmd_open(u, np > 0 ? (uint8_t)prm[0] : 4, np > 1 ? (uint8_t)prm[1] : 0, pay, plen, now);
         break;
@@ -832,6 +883,11 @@ static void fuji_request(uint8_t tag, const uint8_t *p, uint16_t n)
         cmd_read(u, np > 0 ? prm[0] : (uint32_t)plen, now);
         break;
     case FN_C_WRITE: {
+        if (u->json) {
+            fn_log(u, "write: a unit in JSON channel mode takes no writes");
+            nak(u, FN_NOT_IMPL);
+            break;
+        }
         size_t len = plen;
         if (np > 0 && prm[0] != plen) {
             logf_unit(u, "write: the length says %d, the payload has %d", (int)prm[0], (int)plen);
@@ -860,14 +916,38 @@ static void fuji_request(uint8_t tag, const uint8_t *p, uint16_t n)
     case FN_C_UDP_DEST:
         cmd_dest(u, pay, plen, now);
         break;
-    case FN_C_PROTO_MODE:
-        if (np && prm[np - 1] != 0) {
-            fn_log(u, "channel mode JSON isn't in the adapter");
-            nak(u, FN_NOT_IMPL);
-        } else {
+    case FN_C_PROTO_MODE: {
+        /* aux1 = the open mode, aux2 = the channel mode: 0 protocol, 1 JSON */
+        int r = fn_json_mode(u, np ? (int)prm[np - 1] : 0);
+        if (r == FN_OK)
             answer(u, 1, FN_OK, NULL, 0);
-        }
+        else
+            nak(u, (uint8_t)r);
         break;
+    }
+    case FN_C_PARSE:
+        cmd_parse(u, now);
+        break;
+    case FN_C_QUERY: {
+        /* the query in the payload; aux1 = the open mode, aux2 = the query
+         * flags (the Atari's fourth argument of XIO 81), or no parameters
+         * to keep the flags $FB set */
+        int r = fn_json_query(u, pay, plen, np > 1 ? (int)prm[np - 1] : -1);
+        if (r == FN_OK)
+            answer(u, 1, FN_OK, NULL, 0);
+        else
+            nak(u, (uint8_t)r);
+        break;
+    }
+    case FN_C_JSON_PARAM: {
+        /* aux1 = what (0 the query flags, 1 the line ending), aux2 = the value */
+        int r = fn_json_param(u, np > 1 ? (int)prm[np - 2] : 0, np ? (int)prm[np - 1] : 0);
+        if (r == FN_OK)
+            answer(u, 1, FN_OK, NULL, 0);
+        else
+            nak(u, (uint8_t)r);
+        break;
+    }
     default:
         logf_unit(u, "command $%02X (%d parameters) isn't in the adapter", cmd, np);
         nak(u, FN_NOT_IMPL);
@@ -938,13 +1018,14 @@ int pw_fuji_request(uint8_t type, uint8_t tag, const uint8_t *p, uint16_t n)
         fuji_request(tag, p, n);
         return 1;
     case PW_T_FUJI_RESET: {
-        if (n > 1) {
+        if (n > (pw_has(PW_FEAT_JSON) ? 2 : 1)) {
             pw_send_error(tag, PW_ERR_PAYLOAD, type);
             return 1;
         }
         units_close_all();
         fn_http_idle_close_all();
         s_events = n ? (p[0] & 1) : 0;
+        fn_json_set_eol(n > 1 ? p[1] : FN_JSON_EOL);
         uint8_t r = 0;
         pw_send(PW_R_FUJI_RESET, tag, &r, 1);
         plat_log(s_events ? "fuji: reset, events on" : "fuji: reset");
@@ -1094,6 +1175,7 @@ void pw_fuji_poll(uint32_t now)
         default:
             break;
         }
+        fn_json_poll(u);
         if (u->pend)
             try_pending(u, now);
         event_poll(u);

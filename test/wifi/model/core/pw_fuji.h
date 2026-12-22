@@ -19,7 +19,8 @@ enum {
 };
 
 /* HELLO's features: bits 8 to 15 are FujiNet's */
-/* HELLO's FujiNet feature bits, PW_FEAT_FUJI and PW_FEAT_TNFS, are in pw.h */
+/* HELLO's FujiNet feature bits (PW_FEAT_FUJI, PW_FEAT_TNFS, PW_FEAT_TNFS_DIR,
+ * PW_FEAT_JSON) are in pw.h */
 
 /* FujiNet's answers and status codes */
 #define FN_ACK 0x06
@@ -44,6 +45,7 @@ enum {
     FN_RESET = 204,             /* the connection broke */
     FN_NOT_CONNECTED = 207,
     FN_BAD_LOGIN = 212,
+    FN_JSON_BAD = 213,          /* PARSE: the reply isn't JSON */
     FN_HTTP_4XX = 214,
     FN_HTTP_5XX = 215,
     FN_NO_MEMORY = 255
@@ -53,7 +55,8 @@ enum {
 enum {
     FN_C_OPEN = 0x4F, FN_C_CLOSE = 0x43, FN_C_READ = 0x52, FN_C_WRITE = 0x57,
     FN_C_STATUS = 0x53, FN_C_CHANNEL = 0x4D, FN_C_UDP_DEST = 0x44,
-    FN_C_TRANSLATION = 0x54, FN_C_PROTO_MODE = 0xFC
+    FN_C_TRANSLATION = 0x54, FN_C_PROTO_MODE = 0xFC,
+    FN_C_PARSE = 0x50, FN_C_QUERY = 0x51, FN_C_JSON_PARAM = 0xFB    /* JSON (0.2.4) */
 };
 
 #define FN_UNIT_FIRST 0x71      /* N1 */

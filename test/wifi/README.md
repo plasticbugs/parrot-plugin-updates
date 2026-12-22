@@ -4,8 +4,8 @@ A plugin with `NET` (docs/features.md) talks to a Parrot Wi-Fi adapter: a
 Raspberry Pi Pico 2 W running `PARROTWIFI.UF2`, plugged into the cart's
 powered hub. `model/` is that adapter's own code (its `core/`, the same C
 the Pico runs) with a stand-in for the Pico's Wi-Fi, from the parrot-wifi
-repository (branch v023, commit 45e1b0b: Parrot Wi-Fi 0.2.3, protocol 2,
-with setup, FujiNet, TNFS folders, the Wi-Fi details and power save. MIT,
+repository (branch v024, commit c9a485e: Parrot Wi-Fi 0.2.4, protocol 2,
+with setup, FujiNet, TNFS folders, the Wi-Fi details, power save and JSON. MIT,
 `model/LICENSE`). The Wi-Fi networks are pretend ones. The fetches are
 real, from this computer.
 
@@ -43,7 +43,7 @@ The model's options (`parrotwifi-model --help`):
 | `--no-radio` | a Pico 2 with no Wi-Fi chip: HELLO says so, and SETUP, SCAN and JOIN fail |
 | `--fw-version X` | the version HELLO gives, for an "older" or "newer" adapter |
 | `--protocol1` | answer as Parrot Wi-Fi 0.1.0 did: protocol 1, no features, no setup or BOOTSEL |
-| `--act-as V` | answer as Parrot Wi-Fi V did, 0.1.0, 0.2.0 (setup only, no FujiNet or TNFS), 0.2.1 (no TNFS folders, Wi-Fi details or power save), 0.2.2 or 0.2.3: its features, and its version unless `--fw-version` gives one |
+| `--act-as V` | answer as Parrot Wi-Fi V did, 0.1.0, 0.2.0 (setup only, no FujiNet or TNFS), 0.2.1 (no TNFS folders, Wi-Fi details or power save), 0.2.2 or 0.2.3 (no JSON): its features, and its version unless `--fw-version` gives one |
 | `--bootsel-log FILE` | BOOTSEL adds a line here, and the model hangs up (the adapter left for its bootloader) |
 
 FujiNet's network device (FUJI, `cvnet_fuji()`) and TNFS (`tnfs://` URLs,

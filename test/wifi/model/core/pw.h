@@ -6,7 +6,7 @@
 #include <stdint.h>
 #include <stddef.h>
 
-#define PW_FW_VERSION    "0.2.3"
+#define PW_FW_VERSION    "0.2.4"
 #define PW_BOARD         "pico2_w"
 #define PW_PROTOCOL      2          /* the newest it speaks; an empty HELLO gets 1 */
 #define PW_MAX_PAYLOAD   1024
@@ -43,9 +43,10 @@ enum {
 #define PW_FEAT_FUJI      0x0100u   /* FUJI and FUJI RESET */
 #define PW_FEAT_TNFS      0x0200u   /* TNFS GET and TNFS STAT */
 #define PW_FEAT_TNFS_DIR  0x0400u   /* TNFS OPENDIR, READDIR and CLOSEDIR (0.2.2) */
+#define PW_FEAT_JSON      0x0800u   /* the N: units' JSON channel mode: $FC 1, PARSE, QUERY (0.2.4) */
 /* what this firmware has (NO_RADIO is added at run time) */
 #define PW_FEATURES       (PW_FEAT_SETUP | PW_FEAT_BOOTSEL | PW_FEAT_WIFI_INFO | PW_FEAT_POWER | \
-                           PW_FEAT_FUJI | PW_FEAT_TNFS | PW_FEAT_TNFS_DIR)
+                           PW_FEAT_FUJI | PW_FEAT_TNFS | PW_FEAT_TNFS_DIR | PW_FEAT_JSON)
 #define PW_BOOTSEL_MAGIC  "BOOTSEL!"    /* BOOTSEL's payload, all 8 bytes */
 /* SETUP's result */
 enum { PW_SU_OK = 0, PW_SU_NO_RADIO = 1, PW_SU_FAILED = 2 };

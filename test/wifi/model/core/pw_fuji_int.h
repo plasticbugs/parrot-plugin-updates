@@ -13,6 +13,9 @@
 #define FN_READ_WAIT_MS 1000u   /* a READ for more than is there waits this long */
 #define FN_IDLE_MS   20000u     /* a kept-alive HTTP connection is closed after this */
 #define FN_TLS_MAX   2          /* TLS sessions the units may hold at once */
+#define FN_JSON_MAX  32768u    /* the largest reply PARSE takes, and the largest value */
+#define FN_JSON_TOTAL 49152u   /* the replies and values all the units hold at once */
+#define FN_JSON_EOL  0x9B      /* the line ending after a value unless set (Atari's EOL) */
 
 enum { FN_P_NONE, FN_P_TCP, FN_P_UDP, FN_P_HTTP };
 
@@ -23,6 +26,7 @@ enum { FN_M_GET, FN_M_POST, FN_M_PUT, FN_M_DELETE };
 enum { FN_CH_BODY, FN_CH_COLLECT, FN_CH_GET_HEADERS, FN_CH_SET_HEADERS, FN_CH_POST_DATA };
 
 typedef struct fn_http fn_http_t;
+typedef struct fn_json fn_json_t;
 
 typedef struct {
     uint8_t proto;              /* FN_P_* */
@@ -54,6 +58,7 @@ typedef struct {
     uint8_t ev_conn;
 
     fn_http_t *http;
+    fn_json_t *json;            /* JSON channel mode ($FC 1); NULL in protocol mode */
 } fn_unit_t;
 
 /* pw_fuji.c */
@@ -97,5 +102,27 @@ int  fn_http_more(const fn_unit_t *u);
 /* kept-alive connections: closes old ones */
 void fn_http_idle_poll(uint32_t now);
 void fn_http_idle_close_all(void);
+
+/* pw_fuji_json.c: the JSON channel mode on a unit */
+/* CHANNEL MODE ($FC): 0 protocol, 1 JSON. FN_OK or why not. */
+int  fn_json_mode(fn_unit_t *u, int mode);
+void fn_json_free(fn_unit_t *u);
+/* 1 once a PARSE has started: STATUS and READ are then the query's */
+int  fn_json_on(const fn_unit_t *u);
+/* PARSE: starts taking in the reply (FN_OK), or why it can't */
+int  fn_json_parse_start(fn_unit_t *u, uint32_t now);
+/* moves the reply into the document; checks it once it has all come */
+void fn_json_poll(fn_unit_t *u);
+/* -1 still taking it in, FN_OK parsed, else why not */
+int  fn_json_parse_result(const fn_unit_t *u);
+void fn_json_parse_timeout(fn_unit_t *u);
+/* QUERY: the payload is the query. FN_OK (a value, perhaps empty) or why not. */
+int  fn_json_query(fn_unit_t *u, const uint8_t *p, size_t n, int flags);
+/* SET JSON PARAMETERS ($FB): 0 the query flags, 1 the line ending */
+int  fn_json_param(fn_unit_t *u, int what, int value);
+void fn_json_status(const fn_unit_t *u, uint16_t *waiting, uint8_t *connected, uint8_t *err);
+size_t fn_json_read(fn_unit_t *u, uint8_t *out, size_t n);
+/* the line ending new JSON units start with (FUJI RESET) */
+void fn_json_set_eol(uint8_t eol);
 
 #endif

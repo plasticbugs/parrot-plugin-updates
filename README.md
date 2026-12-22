@@ -68,7 +68,7 @@ back.
   menu installs it.
 - On a FAT32 card, a file can be 8 MB at most with the usual 32 KB
   clusters. Every plugin fits.
-- The adapter's firmware, Parrot Wi-Fi 0.2.3, is inside UPDATES.CVP.
+- The adapter's firmware, Parrot Wi-Fi 0.2.4, is inside UPDATES.CVP.
   That makes the file about 1.1 MB.
 - Online Updater only writes to a Pico waiting for firmware. A USB stick
   or a card reader on the hub is never touched.
@@ -84,7 +84,7 @@ back.
   <https://github.com/raspberrypi/pico-sdk>
 - The QR code is Online Updater's own, MIT, made from the QR code
   standard (ISO/IEC 18004).
-- Parrot Wi-Fi 0.2.3, the adapter's firmware, by the Parrot Cart
+- Parrot Wi-Fi 0.2.4, the adapter's firmware, by the Parrot Cart
   contributors, MIT. It is built with the Pico SDK (BSD 3-Clause, (c)
   Raspberry Pi), TinyUSB (MIT, (c) hathach), cyw43-driver (Raspberry Pi's
   licence for its chips, (c) George Robotics), lwIP (BSD 3-Clause, (c)
@@ -110,14 +110,14 @@ ninja -C build
 
 That makes `build/UPDATES.CVP`. It goes in `/PLUGINS` on the card.
 
-The build puts `pico/PARROTWIFI.UF2` (Parrot Wi-Fi 0.2.3) at the end of
+The build puts `pico/PARROTWIFI.UF2` (Parrot Wi-Fi 0.2.4) at the end of
 `UPDATES.CVP`, on a 512-byte boundary, with `pico/uf2.py append`. The
 cart's menu copies only the plugin's image to flash, so the firmware
 costs card space and download size, not flash. `src/firmware.h` has its
 size and SHA-256, and the build stops if it doesn't match the file. To
 carry a new Parrot Wi-Fi, copy its `build/PARROTWIFI.UF2` into `pico/`
 and run `python3 pico/uf2.py header pico/PARROTWIFI.UF2 VERSION src/firmware.h`
-with its version (`0.2.3`).
+with its version (`0.2.4`).
 
 ## How it works
 

@@ -1,7 +1,7 @@
 Notices for pico/PARROTWIFI.UF2
 
-PARROTWIFI.UF2 is Parrot Wi-Fi 0.2.3, the firmware for the Wi-Fi adapter
-(a Raspberry Pi Pico 2 W). It is built from parrot-wifi (45e1b0b, the
+PARROTWIFI.UF2 is Parrot Wi-Fi 0.2.4, the firmware for the Wi-Fi adapter
+(a Raspberry Pi Pico 2 W). It is built from parrot-wifi (c9a485e, the
 Parrot Cart contributors, MIT) and travels at the end of UPDATES.CVP, so
 Online Updater can put it on a Pico. It contains the parts below. Their
 licence texts follow, as each licence asks for a binary copy.

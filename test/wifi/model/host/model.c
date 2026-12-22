@@ -68,7 +68,8 @@ static const char USAGE[] =
     "                       only), 0.2.0 (setup and BOOTSEL, no FujiNet or TNFS),\n"
     "                       0.2.1 (and FujiNet and TNFS, without 0.2.2's TNFS\n"
     "                       folders, Wi-Fi details and power save), 0.2.2 or\n"
-    "                       0.2.3 (the same features)\n"
+    "                       0.2.3 (the same features, without 0.2.4's JSON)\n"
+    "                       or 0.2.4\n"
     "  --bootsel-log FILE   BOOTSEL appends a line here, then the session ends\n"
     "                       (the adapter left for its USB bootloader)\n";
 
@@ -1190,8 +1191,10 @@ int main(int argc, char **argv)
             pw_opt_features = PW_FEAT_SETUP | PW_FEAT_BOOTSEL;
         else if (!strcmp(act_as, "0.2.1"))
             pw_opt_features = PW_FEAT_SETUP | PW_FEAT_BOOTSEL | PW_FEAT_FUJI | PW_FEAT_TNFS;
-        else if (strcmp(act_as, "0.2.2") && strcmp(act_as, "0.2.3"))
-            die("--act-as: 0.1.0, 0.2.0, 0.2.1, 0.2.2 or 0.2.3, not %s", act_as);
+        else if (!strcmp(act_as, "0.2.2") || !strcmp(act_as, "0.2.3"))
+            pw_opt_features = PW_FEATURES & ~PW_FEAT_JSON;
+        else if (strcmp(act_as, "0.2.4"))
+            die("--act-as: 0.1.0, 0.2.0, 0.2.1, 0.2.2, 0.2.3 or 0.2.4, not %s", act_as);
         if (!pw_opt_version)
             pw_opt_version = act_as;
     }

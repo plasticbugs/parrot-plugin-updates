@@ -2,6 +2,7 @@
  * runs the line, Ctrl-C stops a get. Answers are lines of text. */
 #include "pw.h"
 #include "pw_int.h"
+#include "pw_plat.h"
 #include "pw_sha256.h"
 #include "pw_tnfsdir.h"
 #include <string.h>
@@ -27,6 +28,7 @@ static const char HELP[] =
     "get URL                 fetch a URL: its status, redirects, length, speed and SHA-256\r\n"
     "dir tnfs://HOST/FOLDER  list a folder on a TNFS server\r\n"
     "info                    the addresses, gateway, DNS, MAC and BSSID\r\n"
+    "net                     the network's insides: route, connections, buffers\r\n"
     "power off               the radio's power save off (lower latency)\r\n"
     "power on                and back on (the default)\r\n"
     "setup                   start the setup network, for a phone to pick the Wi-Fi\r\n"
@@ -50,6 +52,12 @@ int pw_text_active(void)
 static void out(const char *s)
 {
     pw_out_text(s);
+}
+
+static void out_line(const char *s)
+{
+    out(s);
+    out("\r\n");
 }
 
 static void prompt(void)
@@ -390,7 +398,12 @@ static void run_line(void)
         out(HELP);
         prompt();
     } else if (!strcmp(cmd, "version")) {
-        out("Parrot Wi-Fi " PW_FW_VERSION ", protocol 2, board " PW_BOARD "\r\n");
+        out("Parrot Wi-Fi " PW_FW_VERSION ", protocol 2, board " PW_BOARD ", chip ");
+        out(plat_chip());
+        out("\r\n");
+        prompt();
+    } else if (!strcmp(cmd, "net")) {
+        plat_net_text(out_line);
         prompt();
     } else if (!strcmp(cmd, "status")) {
         pw_status_t s;

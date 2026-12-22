@@ -32,6 +32,7 @@
 // PICO_UF2 (cvpico.h).
 #include <stdarg.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "pico/stdlib.h"
@@ -52,6 +53,7 @@
 #include "qr.h"
 #include "reg.h"
 #include "sha256.h"
+#include "uf2pick.h"
 
 #define NAME "Online Updater"
 #ifndef SITE                            // (the tests point it at a copy of the site)
@@ -68,11 +70,29 @@ static char text[ROWS][COLS + 1];
 static uint8_t ink[ROWS], paper[ROWS];
 static int8_t hi_from[ROWS], hi_to[ROWS];       // a part in the other colour of the row's pair (a cursor)
 
+// Words that didn't fit the room they were given. Never on purpose: the
+// tests fail on any (test/run.sh's words, and test/e2e reads "CUT" lines).
+static unsigned cuts;
+static void cut_seen(int row, const char *s) {
+    cuts++;
+#if defined(UPDATES_LOG) || defined(UPDATES_WORDS)
+    printf("CUT %d|%s\n", row, s);
+#else
+    (void)row;
+    (void)s;
+#endif
+}
+
 static void __attribute__((format(printf, 4, 5))) say(int row, uint8_t fg, uint8_t bg, const char *fmt, ...) {
+    char s[160];
     va_list ap;
     va_start(ap, fmt);
-    vsnprintf(text[row], sizeof text[row], fmt, ap);
+    const int n = vsnprintf(s, sizeof s, fmt, ap);
     va_end(ap);
+    if (n > COLS) cut_seen(row, s);
+    const size_t k = n < 0 ? 0 : n > COLS ? COLS : (size_t)n;
+    memcpy(text[row], s, k);
+    text[row][k] = 0;
     ink[row] = fg;
     paper[row] = bg;
     hi_from[row] = hi_to[row] = -1;
@@ -82,28 +102,57 @@ static void blank(int from, int to) {
     for (int r = from; r <= to; r++) say(r, C_WHITE, C_BLACK, "%s", "");
 }
 
-// s on two rows, cut at a space
-static void wrapat(int row, int nrows, int col, uint8_t fg, const char *s);
-static void wrap2(int row, uint8_t fg, const char *s) { wrapat(row, 2, 0, fg, s); }
+// The first row of s in w columns: its length, cut at the last space that
+// fits or at a \n (in the middle of a word only if one word is wider than
+// the row). *next: where the next row starts.
+static int wrap_row(const char *s, int w, const char **next) {
+    const int nl = (int)strcspn(s, "\n");
+    int cut = nl;
+    if (nl > w) {
+        cut = w;
+        while (cut > 0 && s[cut] != ' ') cut--;
+        if (!cut) cut = w;
+    }
+    s += cut;
+    if (*s == '\n') s++;
+    while (*s == ' ') s++;
+    *next = s;
+    return cut;
+}
+
+// the rows s takes from column col
+static int rows_of(const char *s, int col) {
+    int n = 0;
+    while (*s) {
+        wrap_row(s, COLS - col, &s);
+        n++;
+    }
+    return n;
+}
+
+static bool fits(const char *s, int nrows, int col) { return rows_of(s, col) <= nrows; }
 
 // s on nrows rows from column col, cut at spaces and at a \n (the rows'
-// first columns blank)
-static void wrapat(int row, int nrows, int col, uint8_t fg, const char *s) {
+// first columns blank). more: words from elsewhere (the site, the card)
+// that may be longer than the room: the last row ends in "..." then.
+static void wrap_in(int row, int nrows, int col, uint8_t fg, const char *s, bool more) {
     const int w = COLS - col;
+    const char *start = s;
     for (int r = 0; r < nrows; r++) {
-        const int nl = (int)strcspn(s, "\n");
-        int cut = nl;
-        if (nl > w) {
-            cut = w;
-            while (cut > 0 && s[cut] != ' ') cut--;
-            if (!cut) cut = w;
+        const char *next;
+        const int cut = wrap_row(s, w, &next);
+        if (r == nrows - 1 && *next && more) {
+            const int k = cut + 3 <= w ? cut : w - 3;
+            say(row + r, fg, C_BLACK, "%*s%.*s...", col, "", k, s);
+            return;
         }
         say(row + r, fg, C_BLACK, "%*s%.*s", col, "", cut, s);
-        s += cut;
-        if (*s == '\n') s++;
-        while (*s == ' ') s++;
+        s = next;
     }
+    if (*s) cut_seen(row, start);
 }
+static void wrapat(int row, int nrows, int col, uint8_t fg, const char *s) { wrap_in(row, nrows, col, fg, s, false); }
+static void wrap2(int row, uint8_t fg, const char *s) { wrapat(row, 2, 0, fg, s); }
 
 // ---- input: the controller, and a USB keyboard ----------------------------------------------
 enum { EV_UP, EV_DOWN, EV_LEFT, EV_RIGHT, EV_FIRE, EV_KEY, EV_CHAR, EV_BACK, EV_ENTER, EV_ESC };
@@ -204,21 +253,33 @@ static const char *wifi_short(void) {
     }
 }
 
-// the Wi-Fi in a sentence
-static const char *wifi_long(void) {
+// A join that failed, in nrows rows from column col: with the network's
+// name if there's room (a name can be 32 characters), else without it.
+static const char *join_failed(const char *ssid, uint8_t why, int nrows, int col) {
+    static char s[160];
+    const cvnet_job_t j = {.kind = CVNET_JOB_JOIN, .why = why};
+    const char *w = cvnet_words(CVNET_E_ADAPTER, &j);
+    snprintf(s, sizeof s, "Can't join %s. %s", ssid, w);
+    if (!fits(s, nrows, col)) snprintf(s, sizeof s, "Can't join the network. %s", w);
+    if (!fits(s, nrows, col)) snprintf(s, sizeof s, "%s", w);
+    return s;
+}
+
+// the adapter's Wi-Fi in a sentence, in nrows rows
+static const char *wifi_long_of(const cvnet_wifi_t *w, int nrows) {
     static char s[120];
-    if (!cvnet_adapter()) return "No Wi-Fi adapter. Plug it into the USB hub.";
-    if (no_radio()) return W_NO_RADIO;
-    switch (wifi.state) {
-    case CVNET_WIFI_ONLINE: snprintf(s, sizeof s, "Online through %s.", wifi.ssid); return s;
-    case CVNET_WIFI_JOINING: snprintf(s, sizeof s, "Joining %s...", wifi.ssid); return s;
-    case CVNET_WIFI_OFFLINE: {
-        const cvnet_job_t j = {.kind = CVNET_JOB_JOIN, .why = wifi.why};
-        snprintf(s, sizeof s, "Can't join %s. %s", wifi.ssid, cvnet_words(CVNET_E_ADAPTER, &j));
-        return s;
-    }
+    switch (w->state) {
+    case CVNET_WIFI_ONLINE: snprintf(s, sizeof s, "Online through %s.", w->ssid); return s;
+    case CVNET_WIFI_JOINING: snprintf(s, sizeof s, "Joining %s...", w->ssid); return s;
+    case CVNET_WIFI_OFFLINE: return join_failed(w->ssid, w->why, nrows, 0);
     default: return "Wi-Fi isn't set up. Press 1 to pick your network.";
     }
+}
+
+static const char *wifi_long(int nrows) {
+    if (!cvnet_adapter()) return "No Wi-Fi adapter. Plug it into the USB hub.";
+    if (no_radio()) return W_NO_RADIO;
+    return wifi_long_of(&wifi, nrows);
 }
 
 // ---- what the app is doing --------------------------------------------------------------------
@@ -243,7 +304,15 @@ static bool reg_ok;                     // the lists are in
 static bool asked_wifi;                 // the Wi-Fi screen came up on its own once
 static int recover_k, recovered;
 static bool recovering;                 // (the second reading of the card, after the leftovers)
+static int pending_key;                 // 1 or 4 pressed while the card was read: once it's read
 static char note[33];
+
+// The status line: what happened, and after it what to press (act). It has
+// rows 20 and 21, and row 19 too on the screens with nothing there. What
+// happened always fits two rows (test/run.sh's words checks every one);
+// where the act doesn't fit as well, it's left off, as the help row
+// below has its key.
+static const char *status_act = "";
 
 static void __attribute__((format(printf, 2, 3))) set_status(uint8_t fg, const char *fmt, ...) {
     va_list ap;
@@ -251,7 +320,50 @@ static void __attribute__((format(printf, 2, 3))) set_status(uint8_t fg, const c
     vsnprintf(status, sizeof status, fmt, ap);
     va_end(ap);
     status_ink = fg;
+    status_act = "";
 }
+
+static void set_act(const char *act) { status_act = act; }
+
+// the status as it shows with three rows, or two
+static const char *status_text(int nrows) {
+    static char s[sizeof status + 40];
+    // (what to press goes with its status: none when the status was cleared)
+    snprintf(s, sizeof s, "%s%s%s", status, status[0] && status_act[0] ? " " : "", status[0] ? status_act : "");
+    if (!fits(s, nrows, 0)) snprintf(s, sizeof s, "%s", status);
+    return s;
+}
+
+static void show_status(bool row19) {
+    if (!fits(status, 2, 0)) cut_seen(20, status);      // (on any screen)
+    const char *s = status_text(row19 ? 3 : 2);
+    if (fits(s, 2, 0)) wrap2(20, status_ink, s);
+    else wrapat(19, 3, 0, status_ink, s);
+}
+
+// a network's name can be 32 characters, with spaces anywhere
+static void say_joined(const char *ssid) { set_status(C_LGREEN, "Joined %s. The adapter remembers it.", ssid); }
+static void say_joining(const char *ssid) { set_status(C_WHITE, "Joining %s...", ssid); }
+static void say_password_for(const char *ssid) { set_status(C_WHITE, "Type the password for %s.", ssid); }
+
+// Parrot Wi-Fi 0.2.0 to 0.2.2 can't reach the Internet once its setup
+// network has been up, until it restarts: each download fails with
+// CONNECT ("Couldn't reach the server"). 0.2.3 fixes it, and an update
+// restarts the adapter.
+static bool route_bug(void) {
+    return has_setup() && adapter_old() && vercmp(cvnet_adapter_version(), "0.2.3") < 0;
+}
+
+// What went wrong with the site's lists, in the status (route: an adapter
+// with route_bug)
+static void lists_failed_as(int r, const cvnet_job_t *j, bool route) {
+    if (r == CVNET_OK) set_status(C_LRED, "%s", "The list of plugins didn't read.");
+    else set_status(C_LRED, "We couldn't get the list. %s", cvnet_words(r, j));
+    if (!fits(status, 2, 0)) set_status(C_LRED, "%s", cvnet_words(r, j));
+    const bool connect = r == CVNET_E_ADAPTER && j && j->why == CVNET_GET_CONNECT;
+    set_act(route && connect ? "Press 4 to update the adapter." : "Press 2 to try again.");
+}
+static void lists_failed(int r, const cvnet_job_t *j) { lists_failed_as(r, j, route_bug()); }
 
 // ---- the list on the screen -------------------------------------------------------------------
 enum { R_ACTION, R_HEAD, R_ITEM };
@@ -351,10 +463,16 @@ static void item_line(const item_t *it, char *out) {
     snprintf(out, COLS + 1, "%s %-*.*s %s", box, nw, nw, item_name(it), right);
 }
 
+// The words under the list for an item. Those with the site's words or
+// the card's names in them may be longer than the room: detail_more says
+// so, and the end shows as "..." if they are.
+static bool detail_more;
+
 static void detail_of(const item_t *it, char *out, int max) {
     const card_plugin_t *cp = it->card >= 0 ? &card_plugins[it->card] : NULL;
     const reg_plugin_t *rp = it->reg >= 0 ? &reg_plugins[it->reg] : NULL;
     char path[DIR_LEN + FILE_LEN];
+    detail_more = !(it->state == ST_FAILED || it->list == L_FIRMWARE || it->list == L_NEWER);
     if (it->state == ST_FAILED || (it->state == ST_DONE && it->list == L_FIRMWARE)) {
         snprintf(out, (size_t)max, "%s", it->list == L_FIRMWARE && it->state == ST_DONE ?
                  "PARROTCART.UF2 is on the card. Press RESET: the menu installs it." : it->why);
@@ -440,10 +558,11 @@ static void show_list(void) {
     }
     blank(17, 17);
     char d[200] = "";
+    detail_more = false;
     if (lrows[cursor].kind == R_ITEM) detail_of(&items[lrows[cursor].item], d, sizeof d);
     else if (mode == M_LIST) snprintf(d, sizeof d, "%s", ticked_count() ? "Press fire to download and install the ticked ones." :
                                                            "Tick what you want with fire.");
-    wrap2(18, C_GRAY, d);
+    wrap_in(18, 2, 0, C_GRAY, d, detail_more);
 }
 
 // ---- installing ---------------------------------------------------------------------------------
@@ -460,6 +579,10 @@ static struct {
 
 static const char *const W_WRITE = "We couldn't write to the card. Check that it isn't locked.";
 static const char *const W_MATCH = "The download didn't match this site's file, so we left your copy alone.";
+static const char *const W_FULL = "The card is full.";
+static const char *const W_CLUSTERS = "The card's clusters are too small for it. Format the card with 32 KB clusters.";
+static const char *const W_UNFINISHED = "An update of this one didn't finish. Press 2 to check again.";
+static const char *const W_PLACED = "The file on the card doesn't match the download. Try again.";
 
 static void fail_item(item_t *it, const char *why) {
 #ifdef UPDATES_LOG
@@ -501,7 +624,8 @@ static void stop_install(int r, const cvnet_job_t *j) {
         }
     ins.item = -1;
     mode = M_LIST;
-    set_status(C_LRED, "%s Press # to go on.", cvnet_words(r, j));
+    set_status(C_LRED, "%s", cvnet_words(r, j));
+    set_act("Press # to go on.");
     if (ins.done) {
         snprintf(note, sizeof note, "Online Updater: %d updated", ins.done);
         cvk_note(note);
@@ -522,7 +646,7 @@ static bool start_download(item_t *it) {
         sha = rp->sha256;
     }
     if (too_big(ins.size)) {
-        fail_item(it, "The card's clusters are too small for this file. Format the card with 32 KB clusters.");
+        fail_item(it, W_CLUSTERS);
         return false;
     }
     card_delete(ins.dir, ins.part);     // (one a cut left)
@@ -537,7 +661,7 @@ static bool start_download(item_t *it) {
         stop_install(r, NULL);
         return true;
     }
-    fail_item(it, r == CVNET_E_FULL ? "The card is full." : r == CVNET_E_CARD || r == CVNET_E_EXISTS ? W_WRITE :
+    fail_item(it, r == CVNET_E_FULL ? W_FULL : r == CVNET_E_CARD || r == CVNET_E_EXISTS ? W_WRITE :
                   cvnet_words(r, NULL));
     return false;
 }
@@ -548,10 +672,11 @@ static void install_done(void) {
     if (ins.done && !ins.failed)
         set_status(C_LGREEN, ins.done == 1 ? "Done. 1 file is new on your SD card." : "Done. %d files are new on your SD card.", ins.done);
     else if (ins.done)
-        set_status(C_LYELLOW, "%d done, %d didn't work. Press 2 to check again.", ins.done, ins.failed);
+        set_status(C_LYELLOW, "%d done, %d didn't work.", ins.done, ins.failed);
     else
-        set_status(C_LRED, "%s", "It didn't work. The list says why. Press 2 to check again.");
+        set_status(C_LRED, "%s", "It didn't work. The list says why.");
     if (ins.self) snprintf(status + strlen(status), sizeof status - strlen(status), " The new updater starts next time.");
+    if (ins.failed) set_act("Press 2 to check again.");
     snprintf(note, sizeof note, "Online Updater: %d updated", ins.done);
     cvk_note(ins.done ? note : NAME);
 }
@@ -582,7 +707,7 @@ static void next_install(void) {
         char mark[FILE_LEN + 8];
         snprintf(mark, sizeof mark, "%s.OK", ins.name);
         if (it->list != L_FIRMWARE && card_exists(ins.dir, mark, NULL)) {   // an update that didn't finish: 2 finishes it
-            fail_item(it, "An update of this one didn't finish. Press 2 to check again.");
+            fail_item(it, W_UNFINISHED);
             continue;
         }
         if (start_download(it)) return;
@@ -613,7 +738,7 @@ static void install_step(void) {
                 next_install();
                 return;
             }
-            fail_item(it, r == CVNET_E_SHA || r == CVNET_E_SIZE ? W_MATCH : r == CVNET_E_FULL ? "The card is full." :
+            fail_item(it, r == CVNET_E_SHA || r == CVNET_E_SIZE ? W_MATCH : r == CVNET_E_FULL ? W_FULL :
                           card ? W_WRITE : cvnet_words(r, &j));
             next_install();
             return;
@@ -669,8 +794,8 @@ static void install_step(void) {
         ins.done++;
         ins.item = -1;
     } else {
-        fail_item(it, r == CARD_E_FULL ? "The card is full." :
-                      r == CARD_E_MATCH ? "The file on the card doesn't match the download. Try again." : W_WRITE);
+        fail_item(it, r == CARD_E_FULL ? W_FULL :
+                      r == CARD_E_MATCH ? W_PLACED : W_WRITE);
     }
     next_install();
 }
@@ -690,7 +815,7 @@ static void start_install(void) {
     if (!cvnet_adapter() || wifi.state != CVNET_WIFI_ONLINE) {
         for (int i = 0; i < nitems; i++)
             if (items[i].state == ST_WAITING) items[i].state = ST_NONE;
-        set_status(C_LRED, "%s", wifi_long());
+        set_status(C_LRED, "%s", wifi_long(2));
         return;
     }
     mode = M_INSTALL;
@@ -711,8 +836,21 @@ static void get_registry(void) {
         mode = M_GET_REG;
         set_status(C_WHITE, "%s", "Getting the list of plugins...");
     } else {
-        set_status(C_LRED, "%s Press 2 to try again.", cvnet_words(r, NULL));
+        lists_failed(r, NULL);
     }
+}
+
+// The lists stop coming (a key while they download): what came of them is
+// dropped, and they're got again when the app next waits for them online.
+static void stop_lists(void) {
+    cvnet_cancel();
+    reg_start();                        // (no half of a registry stays)
+    nitems = 0;
+    reg_ok = false;
+    want_reg = true;
+    mode = M_WAIT_NET;
+    status[0] = 0;
+    status_act = "";
 }
 
 static void show_lists(void) {
@@ -784,7 +922,7 @@ static void show_wifi(void) {
     say(1, C_LYELLOW, C_BLACK, "Wi-Fi");
     if (!cvnet_adapter()) wrap2(2, C_WHITE, "No Wi-Fi adapter. Plug it into the USB hub.");
     else if (wifi.state == CVNET_WIFI_NONE) wrap2(2, C_WHITE, "Pick your network.");
-    else wrap2(2, C_WHITE, wifi_long());
+    else wrap2(2, C_WHITE, wifi_long(2));
     for (int r = 0; r < NET_ROWS; r++) {
         const int k = net_top + r;
         if (k >= nnets) {
@@ -804,7 +942,7 @@ static void join_now(void) {
     const int r = cvnet_join(join_ssid, password, true);
     if (r == CVNET_BUSY) {
         mode = M_JOINING;
-        set_status(C_WHITE, "Joining %s...", join_ssid);
+        say_joining(join_ssid);
     } else {
         set_status(C_LRED, "%s", cvnet_words(r, NULL));
     }
@@ -821,7 +959,7 @@ static void wifi_event(const ev_t *e) {
         pw_len = 0;
         if (nets[net_cursor].secure) {
             mode = M_PASSWORD;
-            set_status(C_WHITE, "Type the password for %s.", join_ssid);
+            say_password_for(join_ssid);
         } else {
             join_now();
         }
@@ -1032,7 +1170,7 @@ static void setup_step(void) {
         } else if (time_us_32() - su.online_t > 3000000u) {
             leave_setup_now();
             if (!reg_ok) want_reg = true;
-            set_status(C_LGREEN, "Joined %s. The adapter joins it on its own from now on.", sus.ssid);
+            say_joined(sus.ssid);
         }
     }
 }
@@ -1048,50 +1186,54 @@ static void su_event(const ev_t *e) {
     }
 }
 
-static void show_setup(void) {
+// (as the adapter has it: the tests try every phase)
+static void show_setup_of(bool adapter, bool radio, bool on, const cvnet_setup_t *u) {
     char s[160];
     say(1, C_LYELLOW, C_BLACK, "Wi-Fi setup");
     blank(2, 19);
-    const bool on = cvnet_setup(&sus);
-    if (!cvnet_adapter()) {
+    if (!adapter) {
         wrap2(3, C_WHITE, "No Wi-Fi adapter. Plug it into the USB hub.");
-    } else if (no_radio() || su.err == CVNET_E_NO_RADIO) {
+    } else if (!radio || su.err == CVNET_E_NO_RADIO) {
         wrap2(3, C_LRED, W_NO_RADIO);
     } else if (su.err) {
         snprintf(s, sizeof s, "%s Press 2 to try again.", cvnet_words(su.err, NULL));
-        wrap2(3, C_LRED, s);
-    } else if (su.starting || (on && !sus.network[0])) {
+        wrapat(3, 3, 0, C_LRED, s);
+    } else if (su.starting || (on && !u->network[0])) {
         say(3, C_WHITE, C_BLACK, "Starting the setup network...");
     } else if (!on) {
         wrap2(3, C_WHITE, "Setup has stopped. Press 2 to start it again.");
-    } else if (sus.phase == CVNET_SETUP_PHONE && su.qr_page && qr.size) {
+    } else if (u->phase == CVNET_SETUP_PHONE && su.qr_page && qr.size) {
         // a phone is on the network, the page isn't open on it yet
         wrapat(3, 1, QR_COL, C_WHITE, "With your phone:");
         wrapat(5, 3, QR_COL, C_WHITE, "Scan the code again to open the setup page.");
-        snprintf(s, sizeof s, "If the page doesn't open, tap %s in your phone's Wi-Fi settings.", sus.network);
+        snprintf(s, sizeof s, "If the page doesn't open, tap %s in your phone's Wi-Fi settings.", u->network);
         wrapat(9, 5, QR_COL, C_LYELLOW, s);
-        snprintf(s, sizeof s, "Or open %s in its browser.", sus.page);
+        snprintf(s, sizeof s, "Or open %s in its browser.", u->page);
         wrapat(14, 3, QR_COL, C_WHITE, s);
     } else {
         wrapat(3, 1, QR_COL, C_WHITE, "With your phone:");
         wrapat(5, 3, QR_COL, C_WHITE, "Scan the code with the camera, or join this network:");
-        wrapat(9, 1, QR_COL, C_LYELLOW, sus.network);
+        wrapat(9, 1, QR_COL, C_LYELLOW, u->network);
         wrapat(10, 1, QR_COL, C_WHITE, "Its password:");
-        wrapat(11, 1, QR_COL, C_LYELLOW, sus.password);
-        const cvnet_job_t j = {.kind = CVNET_JOB_JOIN, .why = sus.why};
-        switch (sus.phase) {
+        wrapat(11, 1, QR_COL, C_LYELLOW, u->password);
+        switch (u->phase) {
         case CVNET_SETUP_PHONE:
-            snprintf(s, sizeof s, "A phone is on it. If no page opens, tap %s in its Wi-Fi settings.", sus.network);
+            snprintf(s, sizeof s, "A phone is on it. If no page opens, tap %s in its Wi-Fi settings.", u->network);
             break;
         case CVNET_SETUP_PAGE: snprintf(s, sizeof s, "Pick your network on the phone and type its password there."); break;
-        case CVNET_SETUP_JOINING: snprintf(s, sizeof s, "Joining %s...", sus.ssid); break;
-        case CVNET_SETUP_ONLINE: snprintf(s, sizeof s, "Online through %s.", sus.ssid); break;
-        case CVNET_SETUP_FAILED: snprintf(s, sizeof s, "Can't join %s. %s", sus.ssid, cvnet_words(CVNET_E_ADAPTER, &j)); break;
+        case CVNET_SETUP_JOINING: snprintf(s, sizeof s, "Joining %s...", u->ssid); break;
+        case CVNET_SETUP_ONLINE: snprintf(s, sizeof s, "Online through %s.", u->ssid); break;
+        case CVNET_SETUP_FAILED: snprintf(s, sizeof s, "%s", join_failed(u->ssid, u->why, 4, QR_COL)); break;
         default: snprintf(s, sizeof s, "Then the setup page opens, or this code changes to open it."); break;
         }
-        wrapat(13, 4, QR_COL, sus.phase == CVNET_SETUP_ONLINE ? C_LGREEN : sus.phase == CVNET_SETUP_FAILED ? C_LRED : C_WHITE, s);
+        wrapat(13, 4, QR_COL, u->phase == CVNET_SETUP_ONLINE ? C_LGREEN : u->phase == CVNET_SETUP_FAILED ? C_LRED : C_WHITE, s);
     }
-    if (cvnet_adapter() && !no_radio()) wrap2(17, C_WHITE, "Or press 1 to pick your network here, with the stick or a USB keyboard.");
+    if (adapter && radio) wrap2(17, C_WHITE, "Or press 1 to pick your network here, with the stick or a USB keyboard.");
+}
+
+static void show_setup(void) {
+    const bool on = cvnet_setup(&sus);
+    show_setup_of(cvnet_adapter(), !no_radio(), on, &sus);
 }
 
 // the QR code, black on white with its quiet zone of 4, beside the words
@@ -1118,7 +1260,8 @@ static void draw_qr(canvas_t *c) {
 // is written, and again as it goes: the last block, the one that makes the
 // Pico restart, isn't sent unless it all matches, so a Pico given a bad
 // copy stays in its bootloader. cvpico.c writes only to a Pico 2's
-// bootloader (cvpico.h).
+// bootloader (cvpico.h). Only the image's own blocks go (uf2pick.h): none
+// for the last 4 KB of flash, where the adapter keeps its saved network.
 enum {
     PK_ASK,                             // a Pico in its bootloader: set it up?
     PK_UPDATE_ASK,                      // the adapter is older than ours: update it?
@@ -1140,12 +1283,16 @@ static struct {
     int said;                           // the cvpico state last said on the status line
     int self;                           // card_plugins[]: the .CVP read, -1 none
     uint32_t first;                     // the firmware's first sector in it
-    uint32_t at;                        // sectors checked; while writing, the next block
+    uint32_t at;                        // sectors checked; while writing, the next block sent
+    uint32_t file;                      // while writing: the next sector of the file
+    uint32_t send;                      // the blocks that go to the Pico (uf2pick.h): the rest are left out
+    uf2_set_t set;                      // (while checking: those blocks are a whole image)
+    bool odd;                           // (while checking: a sector that isn't a UF2 block)
     bool sha_bad;
     uint32_t t;                         // when the phase started (us)
     sha256_t sha;
     char was[17];                       // the adapter's version before
-    char end[120];                      // PK_END: what happened
+    char end[160];                      // PK_END: what happened
     uint8_t end_ink;
     bool retry;                         // PK_END: fire tries again
 } pk = {.self = -1};
@@ -1159,9 +1306,15 @@ static uint32_t pk_ms(void) { return (time_us_32() - pk.t) / 1000; }
 
 static void pk_end(uint8_t ink, const char *words, bool retry) {
     pk_phase(PK_END);
-    snprintf(pk.end, sizeof pk.end, "%s", words);
+    if (snprintf(pk.end, sizeof pk.end, "%s", words) >= (int)sizeof pk.end) cut_seen(3, words);
     pk.end_ink = ink;
     pk.retry = retry;
+}
+
+static void pk_still(const char *version) {
+    char w[120];
+    snprintf(w, sizeof w, "The adapter still has Parrot Wi-Fi %s. Press fire to try again.", version);
+    pk_end(C_LRED, w, true);
 }
 
 static void open_pico(int phase, bool update) {
@@ -1193,26 +1346,45 @@ static bool self_next(int from) {
         pk.first = (size - PW_UF2_SIZE) / 512;
         pk.at = 0;
         sha256_start(&pk.sha);
+        uf2_set_start(&pk.set);
+        pk.odd = false;
         return true;
     }
     pk.self = -1;
     return false;
 }
 
-// the firmware's blocks for cvpico_write(), checked as they go
+// the file's next sector, into the SHA-256 as it goes: false if it didn't read
+static bool next_sector(uint8_t *b) {
+    if (pk.file >= PW_UF2_BLOCKS || !card_ro_read(pk.first + pk.file, b)) return false;
+    pk.file++;
+    sha256_add(&pk.sha, b, 512);
+    return true;
+}
+
+// The firmware's blocks for cvpico_write(), checked as they go: only those
+// uf2_pick() sends (block k of the k sent), never one for the saved
+// network's flash. The last isn't given (and the Pico doesn't restart)
+// unless the whole file, left-out blocks too, is ours.
 static bool uf2_reader(void *ctx, uint32_t first, uint32_t count, uint8_t *buf) {
     (void)ctx;
+    static uint8_t b[512];
     if (first == 0) {
         sha256_start(&pk.sha);
-        pk.at = 0;
+        pk.at = pk.file = 0;
         pk.sha_bad = false;
     }
     if (first != pk.at || pk.self < 0) return false;
-    for (uint32_t k = 0; k < count; k++)
-        if (!card_ro_read(pk.first + first + k, buf + 512 * k)) return false;
-    sha256_add(&pk.sha, buf, 512 * count);
+    for (uint32_t k = 0; k < count;) {
+        if (!next_sector(b)) return false;
+        const int p = uf2_pick(b);
+        if (p == UF2_BAD) return false;
+        if (p == UF2_SEND) memcpy(buf + 512 * k++, b, 512);
+    }
     pk.at = first + count;
-    if (pk.at == PW_UF2_BLOCKS) {       // the last: only if the whole file is ours
+    if (pk.at == pk.send) {
+        while (pk.file < PW_UF2_BLOCKS)         // the rest of the file
+            if (!next_sector(b) || uf2_pick(b) == UF2_SEND) return false;
         uint8_t h[32];
         sha256_end(&pk.sha, h);
         if (memcmp(h, pw_sha, 32)) {
@@ -1225,7 +1397,7 @@ static bool uf2_reader(void *ctx, uint32_t first, uint32_t count, uint8_t *buf) 
 
 static void pico_write_or_find(void) {
     if (cvpico_state() == CVPICO_READY) {
-        cvpico_write(PW_UF2_BLOCKS, uf2_reader, NULL);
+        cvpico_write(pk.send, uf2_reader, NULL);
         pk_phase(PK_WRITE);
     } else {
         pk_phase(PK_FIND);
@@ -1247,7 +1419,7 @@ static void pico_yes(void) {
     if (ins.self) {
         pk_end(C_LYELLOW, "Online Updater was just updated. Start it again from the menu first.", false);
     } else if (!self_next(0)) {
-        pk_end(C_LRED, card_n ? "We can't find Online Updater's own file on the card, with the Wi-Fi firmware in it. Copy UPDATES.CVP to the card again." :
+        pk_end(C_LRED, card_n ? "We can't find Online Updater's own file on the card. Copy UPDATES.CVP to the card again." :
                                 "Put the SD card with Online Updater on it back in the cart first.", false);
     } else {
         pk_phase(PK_CHECK);
@@ -1265,12 +1437,16 @@ static void pico_step(void) {
                 break;
             }
             sha256_add(&pk.sha, b, 512);
+            const int p = uf2_pick(b);
+            if (p == UF2_SEND) uf2_set_add(&pk.set, b);
+            if (p == UF2_BAD) pk.odd = true;
             pk.at++;
         }
         if (pk.at < PW_UF2_BLOCKS) break;
         uint8_t h[32] = {0};
         if (pk.at == PW_UF2_BLOCKS) sha256_end(&pk.sha, h);
-        if (pk.at != PW_UF2_BLOCKS || memcmp(h, pw_sha, 32)) {
+        pk.send = pk.set.n;
+        if (pk.at != PW_UF2_BLOCKS || memcmp(h, pw_sha, 32) || pk.odd || !uf2_set_whole(&pk.set)) {
             if (!self_next(pk.self + 1)) pk_end(C_LRED, W_DAMAGED, false);
             break;                      // (another copy: checked next)
         }
@@ -1303,15 +1479,14 @@ static void pico_step(void) {
         break;
     case PK_RESTART:
         if (cvnet_adapter()) {
-            char w[120];
             if (no_radio()) {
                 pk_end(C_LRED, W_NO_RADIO, false);
             } else if (vercmp(cvnet_adapter_version(), PW_UF2_VERSION) < 0) {
-                snprintf(w, sizeof w, "The adapter still has Parrot Wi-Fi %s. Press fire to try again.", cvnet_adapter_version());
-                pk_end(C_LRED, w, true);
+                pk_still(cvnet_adapter_version());
             } else {
                 if (!pk.update) asked_wifi = false;     // a new adapter: its Wi-Fi setup comes up
                 mode = pk.back;
+                if (!reg_ok) want_reg = true;           // (the list, once it's online)
                 set_status(C_LGREEN, "The adapter has Parrot Wi-Fi %s now.", cvnet_adapter_version());
             }
         } else if (s == CVPICO_READY && pk_ms() > 3000) {
@@ -1382,7 +1557,7 @@ static void show_pico(void) {
         wrapat(9, 2, 0, C_GRAY, "It keeps your Wi-Fi network. Leave it plugged in until it's done.");
         break;
     case PK_CHECK:
-        say(3, C_WHITE, C_BLACK, "Checking the firmware on the card... %u%%",
+        say(3, C_WHITE, C_BLACK, "Checking the firmware... %u%%",
             (unsigned)(100u * (pk.at < PW_UF2_BLOCKS ? pk.at : PW_UF2_BLOCKS) / PW_UF2_BLOCKS));
         break;
     case PK_BOOTSEL:
@@ -1400,7 +1575,7 @@ static void show_pico(void) {
         break;
     case PK_WRITE:
         snprintf(s, sizeof s, "Writing Parrot Wi-Fi %s... %u%%", PW_UF2_VERSION,
-                 (unsigned)(100u * cvpico_written() / PW_UF2_BLOCKS));
+                 (unsigned)(pk.send ? 100u * cvpico_written() / pk.send : 0));
         wrapat(3, 2, 0, C_WHITE, s);
         wrapat(6, 1, 0, C_GRAY, "Leave it plugged in until it's done.");
         break;
@@ -1415,7 +1590,7 @@ static void show_pico(void) {
 
 // the progress bar, while writing
 static void draw_bar(canvas_t *c) {
-    const int w = (int)(240u * cvpico_written() / PW_UF2_BLOCKS);
+    const int w = pk.send ? (int)(240u * cvpico_written() / pk.send) : 0;
     canvas_fill(c, 8, 8 * 9 + 1, 240, 6, C_GRAY);
     if (w) canvas_fill(c, 8, 8 * 9 + 1, w, 6, C_LGREEN);
 }
@@ -1469,7 +1644,7 @@ static void show_usb(void) {
 static void show(void) {
     if (usbpage) {
         show_usb();
-        wrap2(20, status_ink, status);
+        show_status(false);
         say(22, C_GRAY, C_BLACK, "%s", "9: back");
         return;
     }
@@ -1492,19 +1667,20 @@ static void show(void) {
         } else {
             blank(2, 19);
             if (mode == M_NO_CARD) {
-                wrap2(3, C_LRED, card_why);
+                wrapat(3, 3, 0, C_LRED, card_why);
             } else if (mode == M_SCAN || mode == M_RECOVER) {
                 say(3, C_WHITE, C_BLACK, "%s", "Reading the SD card...");
             } else {
                 show_found(3);
-                wrap2(5, C_WHITE, wifi_long());
+                wrapat(5, 3, 0, C_WHITE, wifi_long(3));
                 if (!cvnet_adapter())
                     wrapat(8, 3, 0, C_GRAY, "The adapter is a Raspberry Pi Pico 2 W, in a USB hub with power. Plug in a new one and we'll set it up.");
                 if (offer[0]) say(11, C_LYELLOW, C_BLACK, "%s", offer);
             }
         }
     }
-    wrap2(20, status_ink, status);
+    // (row 19 is the list's, and the Wi-Fi screen's, and free on the others)
+    show_status(!(mode == M_LIST || mode == M_INSTALL || mode == M_WIFI || mode == M_JOINING));
     const char *help = mode == M_LIST ? "#: update  1: Wi-Fi  2: check again" :
                        mode == M_INSTALL ? "" :
                        mode == M_WIFI ? "Fire: join  2: again  3: forget  0: back" :
@@ -1564,9 +1740,20 @@ static void event(ev_t e) {
         pico_event(&e);
         return;
     }
-    if (mode == M_JOINING || mode == M_INSTALL || mode == M_SCAN || mode == M_RECOVER || mode == M_GET_REG ||
-        mode == M_GET_FW)
+    // 1, 2 and 4 are on the screen while the site's lists download: they
+    // stop the download and go at once. While the card is read (and a cut
+    // update finished, which writes to it), 1 and 4 wait for the end, and 2
+    // is what's going on already.
+    const bool go = e.kind == EV_KEY && (e.key == 1 || e.key == 2 || (e.key == 4 && adapter_old()));
+    if (mode == M_GET_REG || mode == M_GET_FW) {
+        if (!go) return;
+        stop_lists();
+    }
+    if (mode == M_SCAN || mode == M_RECOVER) {
+        if (go && e.key != 2) pending_key = e.key;
         return;
+    }
+    if (mode == M_JOINING || mode == M_INSTALL) return;
     if (e.kind == EV_KEY && e.key == 1) {
         if (has_setup()) open_setup(mode);
         else open_wifi();
@@ -1603,6 +1790,11 @@ static void step(void) {
         recovering = false;
         if (status_ink == C_LYELLOW) status[0] = 0;
         mode = M_WAIT_NET;
+        if (pending_key) {
+            const ev_t e = {EV_KEY, pending_key};
+            pending_key = 0;
+            event(e);
+        }
         break;
     }
     case M_RECOVER: {
@@ -1639,8 +1831,7 @@ static void step(void) {
         }
         if (r != CVNET_OK || !reg_end()) {
             mode = M_WAIT_NET;
-            if (r == CVNET_OK) set_status(C_LRED, "%s", "The list of plugins didn't read. Press 2 to try again.");
-            else set_status(C_LRED, "We couldn't get the list of plugins. %s Press 2 to try again.", cvnet_words(r, &j));
+            lists_failed(r, &j);
             break;
         }
         fw_start();
@@ -1698,7 +1889,7 @@ static void step(void) {
         if (r == CVNET_OK) {
             memset(password, 0, sizeof password);       // (the adapter keeps it now)
             pw_len = 0;
-            set_status(C_LGREEN, "Joined %s. The adapter joins it on its own from now on.", join_ssid);
+            say_joined(join_ssid);
             const int b = back_to == M_SETUP ? su.back : back_to;     // (setup's network stops by itself)
             mode = b == M_LIST || b == M_NO_CARD ? b : M_WAIT_NET;
             if (!reg_ok) want_reg = true;
@@ -1752,6 +1943,150 @@ static void draw(canvas_t *c, bool all, void *ctx) {
     if (!usbpage && mode == M_PICO && pk.phase == PK_WRITE) draw_bar(c);
 }
 
+#ifdef UPDATES_WORDS
+// test/run.sh's words: every text that's put together from parts (the
+// adapter's words, a network's name, counts, versions) tried with the
+// longest and most awkward parts, against the room it has. A network's
+// name is up to 32 characters, with a space anywhere or none. The texts
+// that never change are checked wherever the e2e runs show them (a "CUT"
+// line fails a run).
+static int words_n, words_bad;
+
+static void need(bool ok, const char *what, const char *s) {
+    words_n++;
+    if (!ok) {
+        words_bad++;
+        printf("TOO LONG (%s): %s\n", what, s);
+    }
+}
+
+// the status: what happened in two rows, with what to press in three
+static void need_status(const char *what) {
+    need(fits(status, 2, 0), what, status);
+    need(fits(status_text(3), 3, 0) && !strcmp(status_text(3), status_text(99)), what, status_text(99));
+}
+
+static int ssid_k;
+static bool next_ssid(char *s) {        // 32 W's; with one space anywhere; with two; and short ones
+    const int k = ssid_k++;
+    memset(s, 'W', 32);
+    s[32] = 0;
+    if (k == 0) return true;
+    if (k <= 31) { s[k] = ' '; return true; }
+    int n = k - 32;
+    for (int p = 1; p < 31; p++)
+        for (int q = p + 2; q < 32; q++)
+            if (n-- == 0) { s[p] = s[q] = ' '; return true; }
+    static const char *const shorter[] = {"A", "Home", "Linksys 2.4 GHz", "The Network With A Long Name"};
+    for (int i = 0; i < 4; i++)
+        if (n-- == 0) { snprintf(s, 33, "%s", shorter[i]); return true; }
+    return false;
+}
+
+static int words_test(void) {
+    char ssid[33];
+    // the adapter's own words, alone
+    static const uint8_t kinds[] = {CVNET_JOB_NONE, CVNET_JOB_SCAN, CVNET_JOB_JOIN, CVNET_JOB_FORGET, CVNET_JOB_GET,
+                                    CVNET_JOB_FILE, CVNET_JOB_SETUP, CVNET_JOB_SETUP_STOP, CVNET_JOB_BOOTSEL};
+    for (int r = -24; r <= 1; r++)
+        for (size_t k = 0; k < sizeof kinds; k++)
+            for (int why = 0; why < 256; why++) {
+                const cvnet_job_t j = {.kind = kinds[k], .why = (uint8_t)why};
+                need(fits(cvnet_words(r, &j), 2, 0), "cvnet_words", cvnet_words(r, &j));
+                lists_failed(r, &j);
+                need_status("the lists");
+                lists_failed_as(r, &j, true);
+                need_status("the lists, from an adapter older than 0.2.3");
+                stop_install(r, &j);
+                need_status("an install stopped");
+                set_status(C_LRED, "%s", cvnet_words(r, &j));      // (the Wi-Fi screen's)
+                need_status("Wi-Fi");
+                su.err = r;                                         // setup's start
+                show_setup_of(true, true, false, &sus);
+            }
+    lists_failed(CVNET_OK, NULL);
+    need_status("the lists");
+    // what an install did
+    static const int counts[] = {0, 1, 2, 9, 10, 99, 100, 999};
+    for (int a = 0; a < 8; a++)
+        for (int b = 0; b < 8; b++)
+            for (int self = 0; self < 2; self++) {
+                ins.done = counts[a];
+                ins.failed = counts[b];
+                ins.self = self;
+                install_done();
+                need_status("an install's end");
+            }
+    ins.done = ins.failed = 0;
+    ins.self = false;
+    // the Wi-Fi, a network's name in it
+    su.err = 0;
+    ssid_k = 0;
+    while (next_ssid(ssid)) {
+        say_joined(ssid);
+        need_status("joined");
+        say_joining(ssid);
+        need_status("joining");
+        say_password_for(ssid);
+        need_status("password");
+        for (int st = 0; st < 4; st++)
+            for (int why = 0; why < (st == CVNET_WIFI_OFFLINE ? 256 : 1); why++) {
+                cvnet_wifi_t w = {.state = (uint8_t)st, .why = (uint8_t)why};
+                snprintf(w.ssid, sizeof w.ssid, "%s", ssid);
+                for (int n = 2; n <= 3; n++) need(fits(wifi_long_of(&w, n), n, 0), "wifi_long", wifi_long_of(&w, n));
+                wifi = w;
+                set_status(C_LRED, "%s", wifi_long_of(&w, 2));     // (start_install's)
+                need_status("not online");
+            }
+        for (int ph = 0; ph <= CVNET_SETUP_FAILED; ph++)
+            for (int why = 0; why < (ph == CVNET_SETUP_FAILED ? 256 : 1); why++)
+                for (int page = 0; page < 2; page++) {
+                    cvnet_setup_t u = {.phase = (uint8_t)ph, .why = (uint8_t)why};
+                    snprintf(u.network, sizeof u.network, "ParrotCart-WWWW");
+                    snprintf(u.password, sizeof u.password, "wwwwwwww");
+                    snprintf(u.page, sizeof u.page, "192.168.4.1");
+                    snprintf(u.ssid, sizeof u.ssid, "%s", ssid);
+                    su.qr_page = page;
+                    qr.size = 21;
+                    show_setup_of(true, true, true, &u);
+                }
+    }
+    memset(&wifi, 0, sizeof wifi);
+    qr.size = 0;
+    su.qr_page = false;
+    show_setup_of(false, true, false, &sus);
+    show_setup_of(true, false, false, &sus);
+    // the Pico's drive, the firmware's versions
+    for (int st = 0; st <= CVPICO_FAILED; st++) {
+        set_status(C_LRED, "%s", drive_words(st));
+        need_status("a drive");
+        pk_end(C_LRED, drive_words(st), true);
+        need(fits(pk.end, 4, 0), "the Pico's end", pk.end);
+    }
+    pk_still("0.123456789.1234");
+    need(fits(pk.end, 4, 0), "the Pico's end", pk.end);
+    set_status(C_LGREEN, "The adapter has Parrot Wi-Fi %s now.", "0.123456789.1234");
+    need_status("the adapter's new version");
+    // an item's words under the list
+    static const char *const *const whys[] = {&W_WRITE, &W_MATCH, &W_FULL, &W_CLUSTERS, &W_UNFINISHED, &W_PLACED};
+    for (size_t i = 0; i < sizeof whys / sizeof whys[0]; i++) need(fits(*whys[i], 2, 0), "an item", *whys[i]);
+    snprintf(card_firmware, sizeof card_firmware, "1.26-fujitest2xx");
+    snprintf(reg_fw.version, sizeof reg_fw.version, "1.26-fujitest2xx");
+    snprintf(reg_plugins[0].version, sizeof reg_plugins[0].version, "0.123456789.1234");
+    for (int list = L_FIRMWARE; list <= L_NEWER; list += L_NEWER - L_FIRMWARE)
+        for (int f = FW_NONE; f <= FW_UNKNOWN; f++)
+            for (int done = 0; done < 2; done++) {
+                const item_t it = {.list = (uint8_t)list, .card = -1, .reg = 0, .state = (uint8_t)(done ? ST_DONE : ST_NONE)};
+                char d[200];
+                fw_state = f;
+                detail_of(&it, d, sizeof d);
+                need(fits(d, 2, 0), "an item", d);
+            }
+    printf("words: %d texts tried, %d too long; %u cut on the screen\n", words_n, words_bad, cuts);
+    return words_bad || cuts ? 1 : 0;
+}
+#endif
+
 int main(void) {
     static const cvk_config_t cfg = {rom_image, addr_line, data_bit, handoff_bin, HANDOFF_BIN_LEN};
     cvk_start(&cfg);
@@ -1759,6 +2094,9 @@ int main(void) {
     cvin_init(&in);
     cvk_note(NAME);
     blank(0, ROWS - 1);
+#ifdef UPDATES_WORDS
+    exit(words_test());
+#endif
     cvusb_start();              // a host: the Wi-Fi adapter, a Pico's bootloader and a keyboard, on the hub
     card_why = card_mount();
     if (card_why) {

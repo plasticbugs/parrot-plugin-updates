@@ -67,7 +67,8 @@ static const char USAGE[] =
     "  --act-as VERSION     answer as an older firmware did: 0.1.0 (protocol 1\n"
     "                       only), 0.2.0 (setup and BOOTSEL, no FujiNet or TNFS),\n"
     "                       0.2.1 (and FujiNet and TNFS, without 0.2.2's TNFS\n"
-    "                       folders, Wi-Fi details and power save), 0.2.2\n"
+    "                       folders, Wi-Fi details and power save), 0.2.2 or\n"
+    "                       0.2.3 (the same features)\n"
     "  --bootsel-log FILE   BOOTSEL appends a line here, then the session ends\n"
     "                       (the adapter left for its USB bootloader)\n";
 
@@ -997,6 +998,36 @@ void plat_random(uint8_t *buf, int n)
     fclose(f);
 }
 
+/* ---------------- the terminal's "net" ---------------- */
+
+const char *plat_chip(void)
+{
+    return "none (the Mac model)";
+}
+
+void plat_net_text(void (*out)(const char *line))
+{
+    char line[120];
+    out("netif    this computer's network (no routes in the model)");
+    int tcp = 0, udp = 0;
+    for (int i = 0; i < PLAT_TCP_MAX; i++)
+        if (g_conn_used[i]) {
+            tcp++;
+            snprintf(line, sizeof line, "tcp %2d   %s", i, g_conns[i].state == PLAT_TCP_RESOLVING ? "resolving" :
+                     g_conns[i].state == PLAT_TCP_CONNECTING ? "connecting" : g_conns[i].state == PLAT_TCP_OPEN ? "open" :
+                     g_conns[i].state == PLAT_TCP_DNS_FAILED ? "dns failed" : "failed");
+            out(line);
+        }
+    for (int i = 0; i < PLAT_UDP_MAX; i++)
+        if (g_udp[i].used) {
+            udp++;
+            snprintf(line, sizeof line, "udp %2d   %d datagrams unread", i, g_udp[i].qn);
+            out(line);
+        }
+    snprintf(line, sizeof line, "slots    tcp %d of %d, udp %d of %d", tcp, PLAT_TCP_MAX, udp, PLAT_UDP_MAX);
+    out(line);
+}
+
 void plat_board_id(uint8_t id[8])
 {
     static const uint8_t b[8] = { 0xE6, 0x61, 0x38, 0x52, 0x83, 0x3A, 0xAB, 0x12 };
@@ -1159,8 +1190,8 @@ int main(int argc, char **argv)
             pw_opt_features = PW_FEAT_SETUP | PW_FEAT_BOOTSEL;
         else if (!strcmp(act_as, "0.2.1"))
             pw_opt_features = PW_FEAT_SETUP | PW_FEAT_BOOTSEL | PW_FEAT_FUJI | PW_FEAT_TNFS;
-        else if (strcmp(act_as, "0.2.2"))
-            die("--act-as: 0.1.0, 0.2.0, 0.2.1 or 0.2.2, not %s", act_as);
+        else if (strcmp(act_as, "0.2.2") && strcmp(act_as, "0.2.3"))
+            die("--act-as: 0.1.0, 0.2.0, 0.2.1, 0.2.2 or 0.2.3, not %s", act_as);
         if (!pw_opt_version)
             pw_opt_version = act_as;
     }

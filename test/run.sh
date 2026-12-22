@@ -343,6 +343,12 @@ b2b_fails() {
 #   qr              the Wi-Fi setup's QR codes, read back by macOS (test/qr)
 #   reg             where a new plugin goes: registry.json's card_folders, or
 #                   the table built in; updates stay where they are (test/reg)
+#   words           every text put together from parts (the adapter's words,
+#                   a network's name, counts, versions) fits the rows it has:
+#                   src/main.c's words_test, built with UPDATES_WORDS
+#   uf2             which blocks of a UF2 go to a Pico 2's bootloader: never
+#                   the RP2350-E10 block, nothing for the saved network's
+#                   flash, and pico/PARROTWIFI.UF2 a whole image (test/uf2)
 if wanted updates; then
     PC_END=2000 run updates-nocard "$kit/src" 'RESET: back to the menu, its bottom line "Online Updater"'
     python3 -I "$kit/test/cvp.py" "$out/tiny.cvp" test.tiny Tiny 0.1.0 9000
@@ -372,6 +378,20 @@ if wanted reg; then
     echo "reg"
     sh "$kit/test/reg/run.sh" > "$out/reg.txt" 2>&1 || status=1
     sed 's/^/  /' "$out/reg.txt"
+fi
+if wanted words; then
+    echo "words"
+    if sh "$kit/test/host/build.sh" "$kit/src" "$out/updates-words" --define UPDATES_WORDS > "$out/words-build.txt" 2>&1; then
+        (cd "$out" && PC_END=100 ./updates-words) > "$out/words.txt" 2>&1 || status=1
+        grep -v '^ *[0-9]* *[0-9]*|' "$out/words.txt" | sed 's/^/  /' | tail -20
+    else
+        sed 's/^/  /' "$out/words-build.txt"; status=1
+    fi
+fi
+if wanted uf2; then
+    echo "uf2"
+    sh "$kit/test/uf2/run.sh" > "$out/uf2.txt" 2>&1 || status=1
+    sed 's/^/  /' "$out/uf2.txt"
 fi
 if wanted qr; then
     echo "qr"

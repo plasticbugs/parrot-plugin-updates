@@ -68,7 +68,7 @@ back.
   menu installs it.
 - On a FAT32 card, a file can be 8 MB at most with the usual 32 KB
   clusters. Every plugin fits.
-- The adapter's firmware, Parrot Wi-Fi 0.2.2, is inside UPDATES.CVP.
+- The adapter's firmware, Parrot Wi-Fi 0.2.3, is inside UPDATES.CVP.
   That makes the file about 1.1 MB.
 - Online Updater only writes to a Pico waiting for firmware. A USB stick
   or a card reader on the hub is never touched.
@@ -84,7 +84,7 @@ back.
   <https://github.com/raspberrypi/pico-sdk>
 - The QR code is Online Updater's own, MIT, made from the QR code
   standard (ISO/IEC 18004).
-- Parrot Wi-Fi 0.2.2, the adapter's firmware, by the Parrot Cart
+- Parrot Wi-Fi 0.2.3, the adapter's firmware, by the Parrot Cart
   contributors, MIT. It is built with the Pico SDK (BSD 3-Clause, (c)
   Raspberry Pi), TinyUSB (MIT, (c) hathach), cyw43-driver (Raspberry Pi's
   licence for its chips, (c) George Robotics), lwIP (BSD 3-Clause, (c)
@@ -110,14 +110,14 @@ ninja -C build
 
 That makes `build/UPDATES.CVP`. It goes in `/PLUGINS` on the card.
 
-The build puts `pico/PARROTWIFI.UF2` (Parrot Wi-Fi 0.2.2) at the end of
+The build puts `pico/PARROTWIFI.UF2` (Parrot Wi-Fi 0.2.3) at the end of
 `UPDATES.CVP`, on a 512-byte boundary, with `pico/uf2.py append`. The
 cart's menu copies only the plugin's image to flash, so the firmware
 costs card space and download size, not flash. `src/firmware.h` has its
 size and SHA-256, and the build stops if it doesn't match the file. To
 carry a new Parrot Wi-Fi, copy its `build/PARROTWIFI.UF2` into `pico/`
 and run `python3 pico/uf2.py header pico/PARROTWIFI.UF2 VERSION src/firmware.h`
-with its version (`0.2.2`).
+with its version (`0.2.3`).
 
 ## How it works
 
@@ -139,8 +139,13 @@ only Raspberry Pi's bootloaders are set up as drives at all: a hub's card
 reader can stay "not ready" for ever, and the cart's USB sets up one
 device at a time, so 0.2.0 found nothing after one (fixed in 0.2.1). The
 app finds its own file on the card, checks the firmware's SHA-256, then
-writes it with a progress bar. A Parrot Wi-Fi with BOOTSEL (0.2.0 and
-up) restarts into its bootloader when asked. Older ones need the button.
+writes it with a progress bar. Only the blocks of the Arm image below
+the flash's last 4 KB are written (`src/uf2pick.c`): Parrot Wi-Fi keeps
+the saved network there, and an RP2350 A2's bootloader writes the Pico
+SDK's RP2350-E10 block (absolute family, at 0x10FFFF00) into that sector
+too, so up to 0.2.2 every update forgot the network. 0.2.3 is built
+without that block. A Parrot Wi-Fi with BOOTSEL (0.2.0 and up) restarts
+into its bootloader when asked. Older ones need the button.
 Wi-Fi setup by phone is the adapter's own network and page. The app
 shows its name, password and a QR code (`src/qr.c`) and follows along.
 Once a phone is on the network and the page isn't open on it (phase
@@ -175,7 +180,10 @@ The adapter's tests there: a new Pico set up, a phone on setup's page
 no page, so the TV's code becomes the page's address
 (`test/e2e/probe.py`), the Pico pulled halfway, a drive that isn't a
 Pico 2, damaged firmware on the card, a Pico 2 with no Wi-Fi, an old
-adapter updated through BOOTSEL, and one updated with its button.
+adapter updated through BOOTSEL with its saved network kept (the
+bootloader's model erases it, as an A2 chip does, if a block lands in
+its flash), one updated with its button, and keys 4, 0, 2 and 1 pressed
+while the list downloads.
 
 ```sh
 PLUGINS_REPO=../parrot-cart-plugins sh test/e2e/test.sh
@@ -183,4 +191,7 @@ PLUGINS_REPO=../parrot-cart-plugins sh test/e2e/test.sh
 
 `test/run.sh` has the quicker ones: `updates-drives` (a USB stick and a
 drive that isn't a Pico 2, neither written to), `qr` (the QR codes read
-back by macOS) and `reg` (where new plugins go).
+back by macOS), `reg` (where new plugins go), `words` (every text put
+together from parts, the adapter's reasons, a network's name, counts,
+versions, fits the rows it has on the screen) and `uf2` (which blocks of
+a UF2 go to a Pico).

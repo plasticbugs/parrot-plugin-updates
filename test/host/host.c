@@ -19,8 +19,9 @@
 //   the inputs     PC_SCRIPT, below
 //   Wi-Fi (NET)    PC_NET=PATH: a Parrot Wi-Fi adapter, as test/wifi's model
 //                  of it listening on the Unix socket PATH ("NET" below)
-//   a Pico's UF2   PC_PICO=boot|wrong|rp2040, PC_STICK=1, PC_NET_AFTER=PATH:
-//   (PICO_UF2)     drives on the hub ("PICO_UF2" below)
+//   a Pico's UF2   PC_PICO=boot|wrong|rp2040, PC_STICK=1, PC_NET_AFTER=PATH,
+//   (PICO_UF2)     PC_PICO_CHIP=A2|A3, PC_PICO_CREDS=FILE: drives on the hub
+//                  ("PICO_UF2" below)
 //   power cuts     PC_CUT_WRITES=N: the power goes off after N card writes
 //
 // The clock moves on 100 us with each time_us_32() call and by what a sleep
@@ -485,6 +486,15 @@ bool cvnet_port_write(const uint8_t *buf, uint32_t n) {
 // if set, else PC_NET's. With NET, when the plugin has sent BOOTSEL (with
 // its magic) and the adapter's model hangs up, the adapter has restarted in
 // its bootloader: that drive comes by itself.
+// The flash, as the bootloader writes it. An RP2350 A2's bootrom writes
+// every block it's given, the SDK's RP2350-E10 absolute block too (A3 and
+// later leave out a block marked RP2_IGNORE_BLOCK: PC_PICO_CHIP=A3). The
+// address wraps to the Pico 2 W's 4 MB of flash (its chip ignores the
+// higher address bits), so the E10 block's 0x10FFFF00 is 0x3FFF00. A block
+// in the last 4 KB, where Parrot Wi-Fi keeps the saved network, erases it:
+// when the Pico restarts, the log says so and PC_PICO_CREDS (the adapter's
+// model's --creds file) is deleted, so the adapter that comes has no
+// network saved.
 enum { DRV_PICO, DRV_STICK, DRV_N };
 static struct {
     bool in;
@@ -497,6 +507,7 @@ static struct {
 } drv[DRV_N];
 static uint32_t drv_mounts, drv_umounts, drv_refused;
 static FILE *pico_out;
+static bool pico_creds_hit;             // a block for the saved network's 4 KB came
 static bool drv_taken(int d) { return drv[d].vid == 0x2E8A && (drv[d].pid == 0x000F || drv[d].pid == 0x0003); }
 static struct { bool on; int d; bool write; uint32_t lba; uint8_t *buf; uint16_t count; uint64_t due; int8_t result; } xfer;
 #define DRV_BLOCKS 262144u              // 128 MB, as the RP2350's bootloader says
@@ -518,6 +529,7 @@ static void pico_plug(const char *kind) {
     const bool boot = !strcmp(kind, "boot"), rp2040 = !strcmp(kind, "rp2040");
     if (!boot && !rp2040 && strcmp(kind, "wrong")) { fprintf(stderr, "PC_PICO / pico=%s? It's boot, wrong, rp2040 or off\n", kind); exit(2); }
     memset(&drv[DRV_PICO], 0, sizeof drv[DRV_PICO]);
+    pico_creds_hit = false;
     drv[DRV_PICO].in = true;
     drv[DRV_PICO].id = ++drv_mounts;
     drv[DRV_PICO].vid = 0x2E8A;
@@ -585,6 +597,16 @@ static void pico_take(const uint8_t *b) {
     }
     if (pico_out) fwrite(b, 1, 512, pico_out);
     if (get32le(b) != 0x0A324655u || get32le(b + 4) != 0x9E5D5157u || get32le(b + 508) != 0x0AB16F30u) return;
+    const uint32_t flags = get32le(b + 8), addr = get32le(b + 12), size = get32le(b + 16);
+    const bool ignored = (flags & 0x8000) && size <= 472 && get32le(b + 32 + size) == 0x9957E304u;
+    const char *chip = getenv("PC_PICO_CHIP");
+    if (!(flags & 1) && size && !(ignored && chip && !strcmp(chip, "A3"))) {
+        const uint32_t from = (addr - 0x10000000u) & 0x3FFFFFu, to = (addr + size - 1 - 0x10000000u) & 0x3FFFFFu;
+        if ((from >= 0x3FF000u || to >= 0x3FF000u) && !pico_creds_hit) {
+            logline("pico: a block for 0x%08X: the bootloader erases flash 0x3FF000-0x3FFFFF, the saved network", addr);
+            pico_creds_hit = true;
+        }
+    }
     if (get32le(b + 28) == 0xE48BFF57u) return;         // the absolute block (RP2350-E10): its own "file"
     const uint32_t no = get32le(b + 20), of = get32le(b + 24);
     if (!of || no >= of || no >= 8 * sizeof drv[0].seen) return;
@@ -647,6 +669,12 @@ int cvpico_port_done(void) {
         for (int i = 0; i < xfer.count; i++) pico_take(xfer.buf + 512 * i);
         if (d == DRV_PICO && drv[d].need && drv[d].got == drv[d].need) {
             logline("pico: the bootloader has all %u blocks of the image: it restarts", (unsigned)drv[d].need);
+            if (pico_creds_hit) {
+                const char *creds = getenv("PC_PICO_CREDS");
+                logline("pico: the adapter's saved network was erased%s", creds && *creds ? " (PC_PICO_CREDS deleted)" : "");
+                if (creds && *creds) unlink(creds);
+                pico_creds_hit = false;
+            }
             drv_out(DRV_PICO, "the Pico left its bootloader");
             pico_restarted = true;
             net_unplugged = false;

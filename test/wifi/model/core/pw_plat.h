@@ -134,6 +134,15 @@ int  plat_udp_send(int id, const uint8_t *buf, int len);
 int  plat_udp_recv(int id, uint8_t *buf, int max, uint8_t ip[4], uint16_t *port);
 void plat_udp_close(int id);
 
+/* ---- the terminal's "net" (0.2.3) ---- */
+/* The chip and its revision ("RP2350 A2"), for the terminal's version. */
+const char *plat_chip(void);
+/* What the network stack holds now, a line at a time through out (no
+ * newline): the interfaces and the default route, the TCP and UDP slots
+ * in use, lwIP's connections by state and its free buffers. For finding a
+ * wrong route or a leak on a real Pico. */
+void plat_net_text(void (*out)(const char *line));
+
 /* Mac model only: fetch a URL from somewhere else. Write the URL to use
  * into out and return 1, or return 0 to fetch it as it is. */
 int  plat_map_url(const char *url, char *out, int outsz);

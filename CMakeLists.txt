@@ -18,7 +18,7 @@ set(BUILD_EPOCH 1797638400)
 set(CMAKE_C_COMPILER_LAUNCHER ${CMAKE_COMMAND} -E env SOURCE_DATE_EPOCH=${BUILD_EPOCH})
 set(CMAKE_CXX_COMPILER_LAUNCHER ${CMAKE_COMMAND} -E env SOURCE_DATE_EPOCH=${BUILD_EPOCH})
 
-add_executable(updates src/main.c src/card.c src/reg.c src/json.c src/sha256.c src/qr.c)
+add_executable(updates src/main.c src/card.c src/reg.c src/json.c src/sha256.c src/qr.c src/uf2pick.c)
 parrotcart_screen(updates)           # text and pictures, drawn for you: the screen kernel
 set_source_files_properties(src/qr.c PROPERTIES COMPILE_OPTIONS -Os)   # (once per setup: small, not fast)
 
@@ -38,7 +38,7 @@ cvfont_use(updates)                  # the 6x8 font with lower case: 40 columns
 
 # The plugin (docs/plugin-rules.md): the ID is yours for good; the version
 # is the release's tag without its v.
-cvcart_plugin(updates ID parrotcart.updates NAME "Online Updater" VERSION 0.2.3 BY "Parrot Cart"
+cvcart_plugin(updates ID parrotcart.updates NAME "Online Updater" VERSION 0.2.4 BY "Parrot Cart"
               ICON src/icon.txt README CART-README.md FILE UPDATES.CVP)
 
 # The Parrot Wi-Fi adapter's firmware travels at the end of UPDATES.CVP, so a

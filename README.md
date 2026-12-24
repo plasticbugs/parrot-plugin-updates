@@ -11,8 +11,8 @@ needed.
 
 1. Plug a new Pico 2 W into the hub. A new one starts ready for
    firmware. If yours doesn't, hold its button while you plug it in.
-2. Online Updater asks "Set up this Pico as your Wi-Fi adapter?". Press
-   fire. It takes under a minute.
+2. Online Updater asks "Set up this Pico as your Wi-Fi adapter?". Pick
+   "Yes, set it up". It takes less than a minute.
 3. Wi-Fi setup comes up. Scan the code on the TV with your phone's
    camera, or join the network it shows with the password under it. A
    page opens on the phone. Pick your network there and type its
@@ -26,18 +26,36 @@ A Pico 2 with no Wi-Fi chip won't work, and the TV says so. So won't an
 older Pico. It has to be a Pico 2 W.
 
 When the adapter has older firmware than the one Online Updater carries,
-the list says "4: update the Wi-Fi adapter". Press 4 and then fire. The
-adapter keeps your network.
+Home shows both versions beside "Wi-Fi adapter". Pick "Update adapter" on
+the Wi-Fi page, or press 4 from any page. The adapter keeps your network.
+
+## The pages
+
+The stick's left and right go from page to page. Up and down move, and
+fire picks what's yellow.
+
+- Home: what's out of date, and "Update all". Under it are your plugins,
+  the cart's firmware, the Wi-Fi adapter and your network. Pick one to go
+  to its page.
+- Plugins: every plugin, the ones with updates ticked. Tick any new ones
+  you'd like, then go back up to "Install".
+- Cart: the cart's firmware, yours and the newest.
+- Wi-Fi: your network and the adapter.
+- Help: what the app does, and the buttons.
 
 ## Controls
 
-- Stick: move up and down the list
-- Fire: tick or untick a plugin
-- #: update what's ticked
+- Stick: left and right change the page, up and down move
+- Fire: pick a button, or tick a plugin
+- #: install what's ticked, from any page
+- \*: the next group in the list of plugins
+- 0: back to Home
 - 1: Wi-Fi setup
 - 2: check again
-- 4: update the Wi-Fi adapter, when the list offers it
+- 4: update the Wi-Fi adapter, when there's a newer version
 - RESET, or both fire buttons and \* held for 2 seconds: back to the menu
+
+A USB keyboard's arrows, Enter, Esc and numbers work too.
 
 On the setup screen with the code:
 
@@ -121,10 +139,20 @@ with its version (`0.2.4`).
 
 ## How it works
 
-`src/main.c` has the screens, `src/card.c` reads the card's plugins and
+`src/main.c` has the screens, `src/ui.c` the pieces they're drawn with
+(text in three sizes, panels, buttons, bars, pictures), `src/card.c` reads the card's plugins and
 puts new ones in place, `src/reg.c` reads the site's `registry.json` and
 `firmware.json` and makes the lists the way the site's Update page does.
 The SDK's `cvnet.h` (`cvcart_features(... NET)`) talks to the adapter.
+
+A page is a function that draws the whole of itself. It runs every 20 ms
+with no canvas, for a sum of what it would draw, and draws for real only
+when the sum is new, so a page that isn't changing takes 0.1 ms and a new
+one about 5 (`tools/armcount`). What's filled starts and ends on 8-pixel
+columns, for the VDP's two colours in 8 pixels. The parrot is the cart
+menu's own mark: four sprites at the top right, where the menu has it, and
+4 times the size on Home and Help. Help's version is `VERSION` in
+`src/main.c`, and the build stops if it isn't `CMakeLists.txt`'s.
 
 New plugins go in the folder that `registry.json`'s `card_folders` gives
 the first of their tags (`/PLUGINS/ARCADE` for arcade games,
@@ -183,7 +211,8 @@ Pico 2, damaged firmware on the card, a Pico 2 with no Wi-Fi, an old
 adapter updated through BOOTSEL with its saved network kept (the
 bootloader's model erases it, as an A2 chip does, if a block lands in
 its flash), one updated with its button, and keys 4, 0, 2 and 1 pressed
-while the list downloads.
+while the list downloads. `pages` goes through the five pages and installs
+the cart's firmware alone from the Cart page.
 
 ```sh
 PLUGINS_REPO=../parrot-cart-plugins sh test/e2e/test.sh
@@ -193,5 +222,6 @@ PLUGINS_REPO=../parrot-cart-plugins sh test/e2e/test.sh
 drive that isn't a Pico 2, neither written to), `qr` (the QR codes read
 back by macOS), `reg` (where new plugins go), `words` (every text put
 together from parts, the adapter's reasons, a network's name, counts,
-versions, fits the rows it has on the screen) and `uf2` (which blocks of
+versions, fits the rows it has on the screen, and every page in every
+state with the longest names) and `uf2` (which blocks of
 a UF2 go to a Pico).

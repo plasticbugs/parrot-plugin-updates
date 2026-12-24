@@ -1,11 +1,17 @@
-The first release. Online Updater updates the plugins on your SD card over Wi-Fi, with no computer. You start it from Apps on the menu's Home page.
+Online Updater has a new look.
 
-- It lists the plugins on your card that have a newer version, and the ones you don't have yet. Tick what you want, and it downloads and installs them.
-- It gets new cart firmware too. The menu installs it the next time it starts.
-- You need a Raspberry Pi Pico 2 W and a powered USB hub. Plug a new Pico 2 W into the hub, and Online Updater turns it into the cart's Wi-Fi adapter.
-- Pick your Wi-Fi network on the TV, or on your phone by scanning the code on the TV.
-- The adapter's firmware, Parrot Wi-Fi 0.2.4, comes inside. Press 4 to update an adapter you already have.
+Changes since 0.2.6:
+
+- It has five pages now: Home, Plugins, Cart, Wi-Fi and Help. The stick's left and right go between them.
+- Home says what's out of date, and one press of fire on "Update all" gets it. Your plugins, the cart's firmware, the Wi-Fi adapter and your network are listed under it, each with how it stands.
+- If you don't have a Wi-Fi adapter yet, Home shows how to add one in three steps.
+- The cart's firmware has a page, and you can get it without the plugin updates.
+- An install shows which file it's on, with a bar for that file and one for all of them.
+- Help explains what the app does and what each button is for.
+- The menu's parrot is here too, with its red, yellow and blue.
+- The number keys work as before. New ones: 0 goes back to Home, and * goes to the next group in the list of plugins.
+- Downloads, Wi-Fi setup and the adapter's firmware (Parrot Wi-Fi 0.2.4) are the same as in 0.2.6.
 
 The README, THIRD-PARTY.md and pico/NOTICES.txt have the credits and licenses.
 
-Source: https://github.com/plasticbugs/parrot-plugin-updates/tree/v0.2.6
+Source: https://github.com/plasticbugs/parrot-plugin-updates/tree/v0.3.0

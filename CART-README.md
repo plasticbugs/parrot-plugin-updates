@@ -11,8 +11,8 @@ needed.
 
 1. Plug a new Pico 2 W into the hub. A new one starts ready for
    firmware. If yours doesn't, hold its button while you plug it in.
-2. Online Updater asks "Set up this Pico as your Wi-Fi adapter?". Press
-   fire. It takes under a minute.
+2. Online Updater asks "Set up this Pico as your Wi-Fi adapter?". Pick
+   "Yes, set it up". It takes less than a minute.
 3. Wi-Fi setup comes up. Scan the code on the TV with your phone's
    camera, or join the network it shows with the password under it. A
    page opens on the phone. Pick your network there and type its
@@ -26,18 +26,36 @@ A Pico 2 with no Wi-Fi chip won't work, and the TV says so. So won't an
 older Pico. It has to be a Pico 2 W.
 
 When the adapter has older firmware than the one Online Updater carries,
-the list says "4: update the Wi-Fi adapter". Press 4 and then fire. The
-adapter keeps your network.
+Home shows both versions beside "Wi-Fi adapter". Pick "Update adapter" on
+the Wi-Fi page, or press 4 from any page. The adapter keeps your network.
+
+## The pages
+
+The stick's left and right go from page to page. Up and down move, and
+fire picks what's yellow.
+
+- Home: what's out of date, and "Update all". Under it are your plugins,
+  the cart's firmware, the Wi-Fi adapter and your network. Pick one to go
+  to its page.
+- Plugins: every plugin, the ones with updates ticked. Tick any new ones
+  you'd like, then go back up to "Install".
+- Cart: the cart's firmware, yours and the newest.
+- Wi-Fi: your network and the adapter.
+- Help: what the app does, and the buttons.
 
 ## Controls
 
-- Stick: move up and down the list
-- Fire: tick or untick a plugin
-- #: update what's ticked
+- Stick: left and right change the page, up and down move
+- Fire: pick a button, or tick a plugin
+- #: install what's ticked, from any page
+- \*: the next group in the list of plugins
+- 0: back to Home
 - 1: Wi-Fi setup
 - 2: check again
-- 4: update the Wi-Fi adapter, when the list offers it
+- 4: update the Wi-Fi adapter, when there's a newer version
 - RESET, or both fire buttons and \* held for 2 seconds: back to the menu
+
+A USB keyboard's arrows, Enter, Esc and numbers work too.
 
 On the setup screen with the code:
 

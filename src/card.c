@@ -1,5 +1,8 @@
 // card.c -- see card.h.
 // SPDX-License-Identifier: MIT
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC diagnostic ignored "-Wrestrict"     // a folder's name from its parent's: both in card_dirs[], never the same one
+#endif
 #include "card.h"
 
 #include <stdio.h>

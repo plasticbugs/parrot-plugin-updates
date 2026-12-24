@@ -1,5 +1,8 @@
 // cardcat.c -- a file read out of a card image, or a folder listed, with
 // the cart's file system code (sdk/.../sdplayer/fsro.c): tools/cardcat.sh runs it.
+#if defined(__linux__) && !defined(_GNU_SOURCE)
+#define _GNU_SOURCE             // pread, with Linux's C library
+#endif
 #include <fcntl.h>
 #include <stdbool.h>
 #include <stdint.h>

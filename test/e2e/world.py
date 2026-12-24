@@ -1,4 +1,4 @@
-"""test/e2e/world.py WORK UPDATES_CVP: setup.sh's second half. Adds Online Updater 0.2.6
+"""test/e2e/world.py WORK UPDATES_CVP: setup.sh's second half. Adds Online Updater 0.3.1
 (made by setup.sh, tagged online), a tiny test plugin, an online test plugin and
 firmware 1.21 to the site copy in WORK/site, writes WORK/shop/PARROTCART.UF2 and
 WORK/faults.json, and fills the card folders WORK/cards/A, B, C, T, P, D and O
@@ -71,10 +71,10 @@ def add(entry, data, gh_repo):
 
 # ---- the site ----------------------------------------------------------------------
 upd = open(os.path.join(site, 'plugins', 'parrotcart.updates', 'UPDATES.CVP'), 'rb').read()
-add({'id': 'parrotcart.updates', 'name': 'Online Updater', 'version': '0.2.6', 'tags': ['online'],
+add({'id': 'parrotcart.updates', 'name': 'Online Updater', 'version': '0.3.1', 'tags': ['online'],
      'download': {'name': 'UPDATES.CVP'},
      'notes': "## What's new\n\n- **Faster** card checks, and the `Wi-Fi` list [sorted](https://example.invalid).\n\n"
-              'Source: https://github.com/plasticbugs/parrot-plugin-updates/tree/v0.2.6'},
+              'Source: https://github.com/plasticbugs/parrot-plugin-updates/tree/v0.3.1'},
     upd, 'plasticbugs/parrot-plugin-updates')
 tiny_image = bytes(rnd.getrandbits(8) for _ in range(12000))
 add({'id': 'test.tiny', 'name': 'Tiny', 'version': '0.1.1', 'tags': [], 'download': {'name': 'TINY.CVP'},

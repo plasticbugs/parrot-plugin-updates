@@ -18,7 +18,7 @@ set(BUILD_EPOCH 1797638400)
 set(CMAKE_C_COMPILER_LAUNCHER ${CMAKE_COMMAND} -E env SOURCE_DATE_EPOCH=${BUILD_EPOCH})
 set(CMAKE_CXX_COMPILER_LAUNCHER ${CMAKE_COMMAND} -E env SOURCE_DATE_EPOCH=${BUILD_EPOCH})
 
-add_executable(updates src/main.c src/card.c src/reg.c src/json.c src/sha256.c src/qr.c src/uf2pick.c)
+add_executable(updates src/main.c src/card.c src/reg.c src/json.c src/sha256.c src/qr.c src/uf2pick.c src/ui.c)
 parrotcart_screen(updates)           # text and pictures, drawn for you: the screen kernel
 set_source_files_properties(src/qr.c PROPERTIES COMPILE_OPTIONS -Os)   # (once per setup: small, not fast)
 
@@ -38,8 +38,14 @@ cvfont_use(updates)                  # the 6x8 font with lower case: 40 columns
 
 # The plugin (docs/plugin-rules.md): the ID is yours for good; the version
 # is the release's tag without its v.
-cvcart_plugin(updates ID parrotcart.updates NAME "Online Updater" VERSION 0.2.6 BY "Parrot Cart"
+cvcart_plugin(updates ID parrotcart.updates NAME "Online Updater" VERSION 0.3.0 BY "Parrot Cart"
               ICON src/icon.txt README CART-README.md FILE UPDATES.CVP)
+
+# (Help shows the version: src/main.c has it too)
+file(STRINGS src/main.c app_version REGEX "^#define VERSION \"0.3.0\"")
+if (NOT app_version)
+    message(FATAL_ERROR "src/main.c's VERSION isn't this file's")
+endif()
 
 # The Parrot Wi-Fi adapter's firmware travels at the end of UPDATES.CVP, so a
 # new Pico 2 W can be set up with no computer and no other file

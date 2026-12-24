@@ -65,7 +65,7 @@ static void tmp_name(const char *name, char *out, int max) {
 const char *card_mount(void) {
     if (!cvsd_card_in()) return "There's no SD card in the cart.";
     if (!cvsd_init()) return "The SD card didn't start.";
-    if (fs_mount(&card_fs, cvsd_read) != FS_OK) return "The SD card has no FAT or exFAT on it.";
+    if (fs_mount(&card_fs, cvsd_read) != FS_OK) return "We can't read this SD card. It needs to be FAT32 or exFAT.";
     fs_set_writer(&card_fs, cvsd_write);
     return NULL;
 }

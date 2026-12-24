@@ -55,13 +55,14 @@ typedef struct {
     volatile uint8_t rep[8];
     const uint8_t *fixed;
     uint32_t t_serve;
-    volatile uint32_t unsel, early, unhdr;
+    volatile uint32_t unsel, early, unhdr;  // (unhdr's top bit: UNHDR_ANY)
 } cvf_serve_t;
 _Static_assert(offsetof(cvf_serve_t, taken) == 4 && offsetof(cvf_serve_t, frames) == 8 && offsetof(cvf_serve_t, rep) == 12 &&
                offsetof(cvf_serve_t, fixed) == 20 && offsetof(cvf_serve_t, t_serve) == 24 && offsetof(cvf_serve_t, unsel) == 28 &&
                offsetof(cvf_serve_t, early) == 32 && offsetof(cvf_serve_t, unhdr) == 36, "cvfserve.S's offsets");
 static cvf_serve_t sv = {.rep = {0x0F, 0x03, 0x0F, 0, 0x0F, 0x03, 0x0F, 0}};    // nothing pressed
 void cvf_serve2(cvf_serve_t *s);            // returns at RESET
+#define UNHDR_ANY 0x80000000u               // the console restarts from RST 0 wherever it is (home_task): any $8000 seen is RESET
 #define f_ready  sv.ready
 #define f_taken  sv.taken
 #define f_rep    (sv.rep + 4)               // controller 1's
@@ -146,28 +147,31 @@ static bool __scratch_x("serve") __attribute__((noinline)) on_header(uint32_t in
 
 // after RESET: handoff.asm in both halves, each settled read traced
 // (cvkernel.c's serve_traced, for a bank-indexed image), until the console
-// parks (core 0 then reboots into the menu)
+// parks (core 0 then reboots into the menu). A read is taken once two samples
+// in one turn agree, some 100 ns apart: a Collectorvision Phoenix holds the
+// cart's select low for about 280 ns (a Z80: 700), and three turns' samples,
+// as this had, never fit in that. The console was parked, unseen, and the
+// screen black until PARK_GIVE_UP_US (test/cvshort_sim.py).
 static void __attribute__((noinline, noreturn)) __not_in_flash_func(serve_handoff)(void) {
     const uint8_t *img = handoff_ram;
     ht_phase_t *ph = &HTR->ph[HT_Y_RESET];
-    uint32_t prev = ~0u, same = 0, park_n = 0;
-    bool done = true;                       // the header read that was RESET
+    uint32_t taken = 0, park_n = 0;         // (taken: the header read that was RESET)
     for (;;) {
         uint32_t in = sio_hw->gpio_in;
         sio_hw->gpio_out = (uint32_t)img[MEGA_INDEX(in)] << PD_SHIFT | LED_BIT;
         uint32_t pins = in & PINS;
-        if (pins & NCART_BIT) { done = false; prev = ~0u; continue; }
-        if (done) continue;
-        if (pins != prev) { prev = pins; same = 0; continue; }
-        if (++same < CVCLOCK_SCALE(2)) continue;
-        done = true;
+        if (pins & NCART_BIT) { taken = ~0u; continue; }
+        if (pins == taken) continue;
+        CVCLOCK_PAD(16);                    // (the first sample to the second: 16 cycles at 150 MHz)
+        if ((sio_hw->gpio_in & PINS) != pins) continue;
+        taken = pins;
         uint32_t off = ht_off(&ht_u, pins), t = timer_hw->timerawl;
         if (off == 0) {
             ht_hdr(ph, t, img[0]);
             continue;
         }
         ht_bus(ph, t, off, img[MEGA_INDEX(pins)]);
-        if (!ht_park_read(off)) park_n = 0;
+        if (!ht_park_read(off)) park_n = park_n > 4 ? park_n - 4 : 0;   // (an address still settling can pass for a read)
         else if (++park_n == HT_PARKED) parked = true;
     }
 }
@@ -224,7 +228,7 @@ void cvf_bus_counts(uint32_t *unsel, uint32_t *early, uint32_t *unhdr) {
 #ifdef CVF_SERVE2
     *unsel = sv.unsel;
     *early = sv.early;
-    *unhdr = sv.unhdr;
+    *unhdr = sv.unhdr & ~UNHDR_ANY;
 #else
     *unsel = *early = *unhdr = 0;
 #endif
@@ -332,6 +336,15 @@ static void home_task(uint32_t t) {
         home_forced = true;                 // no NMI: RST 0 wherever it runs; the header stays 55 AA
         for (uint32_t a = 2; a < BANK; a++) fixed_ram[bindex(a)] = perm_lut[0xC7];
     }
+#ifdef CVF_SERVE2
+    else if (home_forced) {
+        // The kernel is gone: the console only goes round from RST 0 to the
+        // BIOS and its header read. One too short for the check that keeps a
+        // passing $8000 from ending a game (HCONFIRM) can count now. (The
+        // loop above has a shorter check, which catches some of them.)
+        if (!(sv.unhdr & UNHDR_ANY)) sv.unhdr = UNHDR_ANY;     // (looked at again: core 1 counts in it)
+    }
+#endif
 }
 
 static uint32_t t_menu;

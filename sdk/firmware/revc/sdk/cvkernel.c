@@ -55,21 +55,29 @@ static bool __scratch_x("serve") __attribute__((noinline)) on_header(void) {
     return timer_hw->timerawl - t_serve > BOOT_US;
 }
 
+// Until the kernel boots, and from RESET until the console parks: each read
+// taken once. Two samples in one turn must agree, some 100 ns apart, and
+// while waiting for the boot a third: a Collectorvision Phoenix holds the
+// cart's select low for about 280 ns (a Z80: 700), too short for the three
+// turns this had (test/cvshort_sim.py).
 static ht_unperm_t ht_u;
 static volatile bool parked;
 static void __attribute__((noinline)) __not_in_flash_func(serve_traced)(const uint8_t *img, int p) {
     ht_phase_t *ph = &HTR->ph[p];
-    uint32_t prev = ~0u, same = 0, park_n = 0;
-    bool done = p == HT_Y_RESET;
+    uint32_t taken = p == HT_Y_RESET ? 0 : ~0u, park_n = 0;    // (0: the header read that was RESET)
     for (;;) {
         uint32_t in = sio_hw->gpio_in;
         sio_hw->gpio_out = (uint32_t)img[in & 0x7fffu] << PD_SHIFT | LED_BIT;
         uint32_t pins = in & 0xffffu;
-        if (pins & NCART_BIT) { done = false; prev = ~0u; continue; }
-        if (done) continue;
-        if (pins != prev) { prev = pins; same = 0; continue; }
-        if (++same < CVCLOCK_SCALE(2)) continue;
-        done = true;
+        if (pins & NCART_BIT) { taken = ~0u; continue; }
+        if (pins == taken) continue;
+        CVCLOCK_PAD(16);                    // (the first sample to the second: 16 cycles at 150 MHz)
+        if ((sio_hw->gpio_in & 0xffffu) != pins) continue;
+        if (p == HT_Y_BOOT) {
+            CVCLOCK_PAD(4);
+            if ((sio_hw->gpio_in & 0xffffu) != pins) continue;
+        }
+        taken = pins;
         uint32_t off = ht_off(&ht_u, pins), t = timer_hw->timerawl;
         if (off == 0) {
             if (p == HT_Y_BOOT && t - t_serve > BOOT_US) {
@@ -83,8 +91,8 @@ static void __attribute__((noinline)) __not_in_flash_func(serve_traced)(const ui
             continue;
         }
         ht_bus(ph, t, off, img[pins & 0x7fffu]);
-        if (p != HT_Y_RESET || !ht_park_read(off)) park_n = 0;
-        else if (++park_n == HT_PARKED) parked = true;
+        if (!ht_park_read(off)) park_n = park_n > 4 ? park_n - 4 : 0;   // (an address still settling can pass for a read)
+        else if (p == HT_Y_RESET && ++park_n == HT_PARKED) parked = true;
     }
 }
 

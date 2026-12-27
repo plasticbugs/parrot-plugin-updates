@@ -6,7 +6,7 @@
 #include <stdint.h>
 #include <stddef.h>
 
-#define PW_FW_VERSION    "0.4.0"
+#define PW_FW_VERSION    "0.5.0"
 #define PW_BOARD         "pico2_w"
 #define PW_PROTOCOL      2          /* the newest it speaks; an empty HELLO gets 1 */
 #define PW_MAX_PAYLOAD   1024
@@ -45,6 +45,26 @@ enum {
     PW_EV_SEND = 0xD0, PW_EV_ASK = 0xD1, PW_EV_PART = 0xD2, PW_EV_PART_DATA = 0xD3, PW_EV_PART_END = 0xD4,
     PW_EV_SEND_TOOK = 0xD5                              /* 0.4.0 */
 };
+/* protocol 2, printing (PROTOCOL.md "Print", 0.5.0): requests 0x28-0x2E, events 0xD8 and 0xD9 */
+enum {
+    PW_T_PRINT_FIND = 0x28, PW_T_PRINT_OPEN = 0x29, PW_T_PRINT_JOB = 0x2A, PW_T_PRINT_DATA = 0x2B,
+    PW_T_PRINT_END = 0x2C, PW_T_PRINT_STATUS = 0x2D, PW_T_PRINT_STOP = 0x2E
+};
+enum {
+    PW_R_PRINT_FIND = 0xA8, PW_R_PRINT_OPEN = 0xA9, PW_R_PRINT_JOB = 0xAA, PW_R_PRINT_STATUS = 0xAD, PW_R_PRINT_STOP = 0xAE,
+    PW_EV_PRINTER = 0xD8, PW_EV_PRINT_TOOK = 0xD9
+};
+/* their results */
+enum {
+    PW_PR_OK = 0, PW_PR_NO_RADIO = 1, PW_PR_NOT_ONLINE = 2, PW_PR_NOT_FOUND = 3, PW_PR_CONNECT = 4, PW_PR_TLS = 5,
+    PW_PR_REFUSED = 6, PW_PR_TIMEOUT = 7, PW_PR_CUT = 8, PW_PR_NOT_AIRPRINT = 9, PW_PR_PASSWORD = 10, PW_PR_BUSY = 11,
+    PW_PR_STOPPED = 12, PW_PR_MEMORY = 13
+};
+/* what a printer needs (bits) */
+enum {
+    PW_PN_PAPER = 1, PW_PN_JAM = 2, PW_PN_COVER = 4, PW_PN_INK = 8, PW_PN_PAUSED = 16, PW_PN_FULL = 32, PW_PN_OTHER = 64
+};
+#define PW_PRINT_WINDOW    4096u    /* a page's bytes on their way to the printer, at most */
 /* SEND START's result */
 enum { PW_SD_OK = 0, PW_SD_NO_RADIO = 1, PW_SD_NOT_ONLINE = 2, PW_SD_FAILED = 3 };
 /* the page's phases (the SEND event) */
@@ -65,6 +85,7 @@ enum { PW_SP_OFF = 0, PW_SP_WAITING = 1, PW_SP_PAGE = 2, PW_SP_WRONG = 3, PW_SP_
 #define PW_FEAT_POWER     0x0010u   /* POWER_SAVE: the radio's power save off and on (0.2.2) */
 #define PW_FEAT_SEND      0x0020u   /* SEND: a page on the home network that hands files to the cart (0.3.0) */
 #define PW_FEAT_SEND_GET  0x0040u   /* SEND FILE and SEND DATA: parts of files to a browser (0.4.0) */
+#define PW_FEAT_PRINT     0x0080u   /* PRINT: AirPrint printers on the home network (0.5.0) */
 /* bits 8 to 15 are FujiNet's */
 #define PW_FEAT_FUJI      0x0100u   /* FUJI and FUJI RESET */
 #define PW_FEAT_TNFS      0x0200u   /* TNFS GET and TNFS STAT */
@@ -72,7 +93,7 @@ enum { PW_SP_OFF = 0, PW_SP_WAITING = 1, PW_SP_PAGE = 2, PW_SP_WRONG = 3, PW_SP_
 #define PW_FEAT_JSON      0x0800u   /* the N: units' JSON channel mode: $FC 1, PARSE, QUERY (0.2.4) */
 /* what this firmware has (NO_RADIO is added at run time) */
 #define PW_FEATURES       (PW_FEAT_SETUP | PW_FEAT_BOOTSEL | PW_FEAT_WIFI_INFO | PW_FEAT_POWER | \
-                           PW_FEAT_SEND | PW_FEAT_SEND_GET | PW_FEAT_FUJI | PW_FEAT_TNFS | PW_FEAT_TNFS_DIR | PW_FEAT_JSON)
+                           PW_FEAT_SEND | PW_FEAT_SEND_GET | PW_FEAT_PRINT | PW_FEAT_FUJI | PW_FEAT_TNFS | PW_FEAT_TNFS_DIR | PW_FEAT_JSON)
 #define PW_BOOTSEL_MAGIC  "BOOTSEL!"    /* BOOTSEL's payload, all 8 bytes */
 /* SETUP's result */
 enum { PW_SU_OK = 0, PW_SU_NO_RADIO = 1, PW_SU_FAILED = 2 };

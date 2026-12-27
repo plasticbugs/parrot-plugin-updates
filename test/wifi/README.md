@@ -4,9 +4,9 @@ A plugin with `NET` (docs/features.md) talks to a Parrot Wi-Fi adapter: a
 Raspberry Pi Pico 2 W running `PARROTWIFI.UF2`, plugged into the cart's
 powered hub. `model/` is that adapter's own code (its `core/`, the same C
 the Pico runs) with a stand-in for the Pico's Wi-Fi, from the parrot-wifi
-repository (branch send, commit 6746fcd: Parrot Wi-Fi 0.4.0, protocol 2,
-with setup, FujiNet, TNFS folders, JSON, the Wi-Fi details, power save and
-the page for Transmit Files, whose source is in `model/page/`. MIT,
+repository (branch print, commit 9e75ff1: Parrot Wi-Fi 0.5.0, protocol 2,
+with setup, FujiNet, TNFS folders, JSON, the Wi-Fi details, power save,
+the page for Transmit Files and printing, whose source is in `model/page/`. MIT,
 `model/LICENSE`). The Wi-Fi networks are pretend ones. The fetches are
 real, from this computer.
 
@@ -42,6 +42,7 @@ The model's options (`parrotwifi-model --help`):
 | `--send-port N` | the page for Transmit Files on 127.0.0.1:N, while the plugin has it on |
 | `--send-rate BPS`, `--send-latency-ms N`, `--send-drop N` | a slow phone, or one whose connection breaks after every N bytes |
 | `--send-shown HOST` | the address the TV shows for the page, for pictures. The page still listens on 127.0.0.1 only |
+| `--mdns-port N` | the printers: mDNS goes to `ippserv.py` at 127.0.0.1:N and nowhere else, so no printer on your network is asked |
 | `--log FILE` | a line for each frame, connection, redirect and result |
 | `--setup-port N` | setup mode's page (the phone's side) on http://127.0.0.1:N/ while setup runs. The first visit counts as a phone joining |
 | `--no-radio` | a Pico 2 with no Wi-Fi chip: HELLO says so, and SETUP, SCAN and JOIN fail |
@@ -56,6 +57,11 @@ reach 127.0.0.1 and localhost only, unless `--allow` names another host
 (`--map` is for HTTP fetches only). `cvnet_wifi_info()` gets pretend
 details (gateway and DNS 192.168.4.1, MAC 02:50:57:00:00:01) and
 `cvnet_power_save()` writes a line to the log.
+
+`ippserv.py --mdns N --ipp PORT` is a strict pretend AirPrint printer for a
+test: it answers mDNS on 127.0.0.1:N, checks each IPP request and the page,
+and writes the page as a picture and what was wrong to `errors.txt`. Its
+options make it busy, out of paper, silent or hang up.
 
 `tnfsserv.py DIR PORTFILE` is a TNFS server for a test: it serves DIR,
 read-only, files and folders, on a free UDP port on 127.0.0.1, which it

@@ -917,8 +917,10 @@ static void on_frame(void *ctx, uint8_t type, uint8_t tag, const uint8_t *p, uin
             send_error(tag, PW_ERR_PAYLOAD, type);
         else if (type == PW_T_SETUP && pw_send_on())
             send_error(tag, PW_ERR_BUSY, type);
-        else if (type == PW_T_SETUP)
+        else if (type == PW_T_SETUP) {
+            pw_print_off();
             pw_setup_start(w);
+        }
         else if (type == PW_T_SETUP_STOP)
             pw_setup_stop(w);
         else
@@ -948,6 +950,9 @@ static void on_frame(void *ctx, uint8_t type, uint8_t tag, const uint8_t *p, uin
         }
         break;
     case PW_T_SEND_START:
+        if (pw_has(PW_FEAT_SEND))
+            pw_print_off();             /* (they share mDNS's socket) */
+        /* fall through */
     case PW_T_SEND_STOP:
     case PW_T_SEND_INFO:
     case PW_T_SEND_ANSWER:
@@ -958,6 +963,18 @@ static void on_frame(void *ctx, uint8_t type, uint8_t tag, const uint8_t *p, uin
             send_error(tag, PW_ERR_UNKNOWN, type);
         else
             pw_send_request(type, tag, p, n);
+        break;
+    case PW_T_PRINT_FIND:
+    case PW_T_PRINT_OPEN:
+    case PW_T_PRINT_JOB:
+    case PW_T_PRINT_DATA:
+    case PW_T_PRINT_END:
+    case PW_T_PRINT_STATUS:
+    case PW_T_PRINT_STOP:
+        if (!pw_has(PW_FEAT_PRINT))
+            send_error(tag, PW_ERR_UNKNOWN, type);
+        else
+            pw_print_request(type, tag, p, n);
         break;
     default:
         if (type >= 0x10 && type <= 0x1F && !pw_opt_protocol1 && pw_fuji_request(type, tag, p, n))
@@ -997,6 +1014,7 @@ static void bootsel_poll(uint32_t now)
                       pw_since(now, s_bootsel_at) >= 500)) {
         s_bootsel = 0;
         pw_send_off("bootsel");
+        pw_print_off();
         pw_setup_reset();
         plat_bootsel();
     }
@@ -1035,7 +1053,7 @@ static void led_poll(uint32_t now)
         break;
     case PW_ST_ONLINE:
         on = 1;
-        if ((G.active && pw_since(now, G.last_data) < 250) || pw_send_moving(now))
+        if ((G.active && pw_since(now, G.last_data) < 250) || pw_send_moving(now) || pw_print_moving(now))
             on = (now % 180) >= 60;         /* flicker while bytes move */
         break;
     default: {                              /* OFFLINE: two short blinks */
@@ -1069,6 +1087,7 @@ void pw_start(void)
     memset(&G, 0, sizeof G);
     clear_io();
     pw_send_off(NULL);
+    pw_print_off();
     pw_setup_reset();
     s_bootsel = 0;
     pw_fuji_init();
@@ -1098,6 +1117,7 @@ void pw_host_reset(void)
         G.active = 0;
     }
     pw_send_off("the host went away");
+    pw_print_off();
     pw_setup_host_gone();
     pw_fuji_reset();
     if (!s_power_save && pw_power_save(1))
@@ -1132,6 +1152,7 @@ void pw_poll(void)
     get_poll(now);
     pw_setup_poll(now);
     pw_send_poll(now);
+    pw_print_poll(now);
     pw_fuji_poll(now);
     report_changes();
     oq_drain();

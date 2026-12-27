@@ -88,6 +88,11 @@ int  pw_send_on(void);
 int  pw_send_moving(uint32_t now);  /* bytes of a file just went by: the LED */
 int  pw_busy_for_send(void);        /* a GET, a join or a scan runs */
 size_t pw_out_room(void);           /* the largest payload pw_send_frame() takes now */
+/* print.c: printing (PROTOCOL.md "Print") */
+void pw_print_request(uint8_t type, uint8_t tag, const uint8_t *p, uint16_t n);
+void pw_print_poll(uint32_t now);
+int  pw_print_moving(uint32_t now); /* a page is on its way: the LED */
+void pw_print_off(void);
 /* the page (page.c, made by tools/mkpage.py) */
 extern const char pw_page[];
 extern const uint32_t pw_page_len;

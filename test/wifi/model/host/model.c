@@ -63,6 +63,8 @@ static const char USAGE[] =
     "                       side; the first visit counts as a phone joining)\n"
     "  --send-port N        Transmit Files' page on 127.0.0.1:N, while it is on\n"
     "                       (without it, SEND START fails)\n"
+    "  --mdns-port N        multicast DNS with a pretend network on 127.0.0.1:N\n"
+    "                       (tests/ippserv.py), for printing\n"
     "  --send-shown HOST    what the page's address is said to be (it still listens\n"
     "                       on 127.0.0.1): a browser must ask for that Host\n"
     "  --send-rate BPS      at most this many bytes a second from browsers\n"
@@ -77,7 +79,7 @@ static const char USAGE[] =
     "                       folders, Wi-Fi details and power save), 0.2.2 or\n"
     "                       0.2.3 (the same features, without 0.2.4's JSON)\n"
     "                       or 0.2.4 (without 0.3.0's page for Transmit Files) or\n"
-    "                       0.3.0\n"
+    "                       0.3.0 or 0.4.0 (without 0.5.0's printing)\n"
     "  --bootsel-log FILE   BOOTSEL appends a line here, then the session ends\n"
     "                       (the adapter left for its USB bootloader)\n";
 
@@ -1017,32 +1019,56 @@ void plat_web_host(const uint8_t ip[4], char *out, int max)
         snprintf(out, (size_t)max, "127.0.0.1:%d", g_send_port);
 }
 
-/* multicast: a line in the log, and nothing on any network */
+/* multicast: a line in the log, and nothing on any network. With --mdns-port N
+ * the group is a pretend one: what is sent goes to 127.0.0.1:N, and what
+ * comes from there is as if from port 5353. */
+static int g_mdns_port, g_mc_fd = -1;
+
 int plat_mcast_open(void)
 {
+    if (!g_mdns_port)
+        return 0;
+    struct sockaddr_in a;
+    memset(&a, 0, sizeof a);
+    a.sin_family = AF_INET;
+    a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    a.sin_port = htons((uint16_t)g_mdns_port);
+    g_mc_fd = socket(AF_INET, SOCK_DGRAM, 0);
+    if (g_mc_fd < 0 || connect(g_mc_fd, (struct sockaddr *)&a, sizeof a))
+        die("--mdns-port: no socket");
+    set_nonblock(g_mc_fd);
     return 0;
 }
 
 int plat_mcast_send(const uint8_t *buf, int len, const uint8_t to[4], uint16_t port)
 {
-    (void)buf;
     (void)to;
     (void)port;
-    logline("mdns: %d bytes (not sent: the model)", len);
-    return len;
+    if (g_mc_fd < 0) {
+        logline("mdns: %d bytes (not sent: the model)", len);
+        return len;
+    }
+    return (int)send(g_mc_fd, buf, (size_t)len, 0);
 }
 
 int plat_mcast_recv(uint8_t *buf, int max, uint8_t from[4], uint16_t *port)
 {
-    (void)buf;
-    (void)max;
-    (void)from;
-    (void)port;
-    return 0;
+    static const uint8_t lo[4] = { 127, 0, 0, 1 };
+    if (g_mc_fd < 0)
+        return 0;
+    ssize_t n = recv(g_mc_fd, buf, (size_t)max, 0);
+    if (n <= 0)
+        return 0;
+    memcpy(from, lo, 4);
+    *port = 5353;
+    return (int)n;
 }
 
 void plat_mcast_close(void)
 {
+    if (g_mc_fd >= 0)
+        close(g_mc_fd);
+    g_mc_fd = -1;
 }
 
 int plat_srv_accept(void)
@@ -1309,6 +1335,7 @@ int main(int argc, char **argv)
         else if (!strcmp(a, "--no-radio")) g_no_radio = 1;
         else if (!strcmp(a, "--fw-version")) { NEED(); pw_opt_version = v; }
         else if (!strcmp(a, "--protocol1")) pw_opt_protocol1 = 1;
+        else if (!strcmp(a, "--mdns-port")) { NEED(); g_mdns_port = atoi(v); }
         else if (!strcmp(a, "--send-port")) { NEED(); g_send_port = atoi(v); }
         else if (!strcmp(a, "--send-rate")) { NEED(); g_send_rate = strtoull(v, NULL, 10); }
         else if (!strcmp(a, "--send-latency-ms")) { NEED(); g_send_latency = (uint32_t)atoi(v); }
@@ -1330,12 +1357,14 @@ int main(int argc, char **argv)
         else if (!strcmp(act_as, "0.2.1"))
             pw_opt_features = PW_FEAT_SETUP | PW_FEAT_BOOTSEL | PW_FEAT_FUJI | PW_FEAT_TNFS;
         else if (!strcmp(act_as, "0.2.2") || !strcmp(act_as, "0.2.3"))
-            pw_opt_features = PW_FEATURES & ~(PW_FEAT_JSON | PW_FEAT_SEND | PW_FEAT_SEND_GET);
+            pw_opt_features = PW_FEATURES & ~(PW_FEAT_JSON | PW_FEAT_SEND | PW_FEAT_SEND_GET | PW_FEAT_PRINT);
         else if (!strcmp(act_as, "0.2.4"))
-            pw_opt_features = PW_FEATURES & ~(PW_FEAT_SEND | PW_FEAT_SEND_GET);
+            pw_opt_features = PW_FEATURES & ~(PW_FEAT_SEND | PW_FEAT_SEND_GET | PW_FEAT_PRINT);
         else if (!strcmp(act_as, "0.3.0"))
-            pw_opt_features = PW_FEATURES & ~PW_FEAT_SEND_GET;
-        else if (strcmp(act_as, "0.4.0"))
+            pw_opt_features = PW_FEATURES & ~(PW_FEAT_SEND_GET | PW_FEAT_PRINT);
+        else if (!strcmp(act_as, "0.4.0"))
+            pw_opt_features = PW_FEATURES & ~PW_FEAT_PRINT;
+        else
             die("--act-as: 0.1.0, 0.2.0, 0.2.1, 0.2.2, 0.2.3, 0.2.4, 0.3.0 or 0.4.0, not %s", act_as);
         if (!pw_opt_version)
             pw_opt_version = act_as;

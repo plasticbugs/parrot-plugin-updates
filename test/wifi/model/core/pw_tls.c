@@ -62,12 +62,13 @@ struct pw_tls {
     mbedtls_ssl_context ssl;
     int conn;
     uint32_t rx;
+    int any;                /* pw_tls_open_any() */
 };
 
 static mbedtls_entropy_context g_entropy;
 static mbedtls_ctr_drbg_context g_drbg;
 static mbedtls_x509_crt g_roots;
-static mbedtls_ssl_config g_conf;
+static mbedtls_ssl_config g_conf, g_conf_any;
 static int g_ready;
 
 static const int g_ciphers[] = {
@@ -119,6 +120,27 @@ const char *pw_tls_missing(void)
     return NULL;
 }
 
+static int config(mbedtls_ssl_config *c)
+{
+    mbedtls_ssl_config_init(c);
+    int r = mbedtls_ssl_config_defaults(c, MBEDTLS_SSL_IS_CLIENT,
+                                        MBEDTLS_SSL_TRANSPORT_STREAM, MBEDTLS_SSL_PRESET_DEFAULT);
+    if (r)
+        return r;
+#if MBEDTLS_VERSION_NUMBER >= 0x03020000
+    mbedtls_ssl_conf_min_tls_version(c, MBEDTLS_SSL_VERSION_TLS1_2);
+    mbedtls_ssl_conf_max_tls_version(c, MBEDTLS_SSL_VERSION_TLS1_2);
+    mbedtls_ssl_conf_groups(c, g_groups);
+#else
+    mbedtls_ssl_conf_min_version(c, MBEDTLS_SSL_MAJOR_VERSION_3, MBEDTLS_SSL_MINOR_VERSION_3);
+    mbedtls_ssl_conf_max_version(c, MBEDTLS_SSL_MAJOR_VERSION_3, MBEDTLS_SSL_MINOR_VERSION_3);
+    mbedtls_ssl_conf_curves(c, g_curves);
+#endif
+    mbedtls_ssl_conf_ciphersuites(c, g_ciphers);
+    mbedtls_ssl_conf_rng(c, mbedtls_ctr_drbg_random, &g_drbg);
+    return 0;
+}
+
 int pw_tls_init(void)
 {
     if (g_ready)
@@ -131,7 +153,6 @@ int pw_tls_init(void)
     mbedtls_entropy_init(&g_entropy);
     mbedtls_ctr_drbg_init(&g_drbg);
     mbedtls_x509_crt_init(&g_roots);
-    mbedtls_ssl_config_init(&g_conf);
     static const unsigned char pers[] = "parrot-wifi";
     int r = mbedtls_ctr_drbg_seed(&g_drbg, mbedtls_entropy_func, &g_entropy, pers, sizeof pers - 1);
     if (r)
@@ -145,24 +166,15 @@ int pw_tls_init(void)
             plat_log(line);
         }
     }
-    r = mbedtls_ssl_config_defaults(&g_conf, MBEDTLS_SSL_IS_CLIENT,
-                                    MBEDTLS_SSL_TRANSPORT_STREAM, MBEDTLS_SSL_PRESET_DEFAULT);
+    r = config(&g_conf);
+    if (!r)
+        r = config(&g_conf_any);
     if (r)
         return r;
-#if MBEDTLS_VERSION_NUMBER >= 0x03020000
-    mbedtls_ssl_conf_min_tls_version(&g_conf, MBEDTLS_SSL_VERSION_TLS1_2);
-    mbedtls_ssl_conf_max_tls_version(&g_conf, MBEDTLS_SSL_VERSION_TLS1_2);
-    mbedtls_ssl_conf_groups(&g_conf, g_groups);
-#else
-    mbedtls_ssl_conf_min_version(&g_conf, MBEDTLS_SSL_MAJOR_VERSION_3, MBEDTLS_SSL_MINOR_VERSION_3);
-    mbedtls_ssl_conf_max_version(&g_conf, MBEDTLS_SSL_MAJOR_VERSION_3, MBEDTLS_SSL_MINOR_VERSION_3);
-    mbedtls_ssl_conf_curves(&g_conf, g_curves);
-#endif
-    mbedtls_ssl_conf_ciphersuites(&g_conf, g_ciphers);
     mbedtls_ssl_conf_authmode(&g_conf, MBEDTLS_SSL_VERIFY_REQUIRED);
     mbedtls_ssl_conf_ca_chain(&g_conf, &g_roots, NULL);
     mbedtls_ssl_conf_verify(&g_conf, verify_cb, NULL);
-    mbedtls_ssl_conf_rng(&g_conf, mbedtls_ctr_drbg_random, &g_drbg);
+    mbedtls_ssl_conf_authmode(&g_conf_any, MBEDTLS_SSL_VERIFY_NONE);
     g_ready = 1;
     return 0;
 }
@@ -213,7 +225,7 @@ static int bio_recv(void *ctx, unsigned char *buf, size_t len)
     return PW_ERR_NET;
 }
 
-pw_tls_t *pw_tls_open(int conn, const char *host)
+static pw_tls_t *open_with(const mbedtls_ssl_config *c, int conn, const char *host)
 {
     if (pw_tls_init())
         return NULL;
@@ -221,8 +233,9 @@ pw_tls_t *pw_tls_open(int conn, const char *host)
     if (!t)
         return NULL;
     t->conn = conn;
+    t->any = c == &g_conf_any;
     mbedtls_ssl_init(&t->ssl);
-    if (mbedtls_ssl_setup(&t->ssl, &g_conf) || mbedtls_ssl_set_hostname(&t->ssl, host)) {
+    if (mbedtls_ssl_setup(&t->ssl, c) || mbedtls_ssl_set_hostname(&t->ssl, host)) {
         mbedtls_ssl_free(&t->ssl);
         free(t);
         return NULL;
@@ -230,6 +243,9 @@ pw_tls_t *pw_tls_open(int conn, const char *host)
     mbedtls_ssl_set_bio(&t->ssl, t, bio_send, bio_recv, NULL);
     return t;
 }
+
+pw_tls_t *pw_tls_open(int conn, const char *host) { return open_with(&g_conf, conn, host); }
+pw_tls_t *pw_tls_open_any(int conn, const char *host) { return open_with(&g_conf_any, conn, host); }
 
 static int is_memory_error(int r)
 {
@@ -246,7 +262,7 @@ int pw_tls_handshake(pw_tls_t *t, int *result, int32_t *detail)
     if (r == MBEDTLS_ERR_SSL_WANT_READ || r == MBEDTLS_ERR_SSL_WANT_WRITE)
         return 0;
     uint32_t flags = mbedtls_ssl_get_verify_result(&t->ssl);
-    if (r == MBEDTLS_ERR_X509_CERT_VERIFY_FAILED || (flags != 0 && flags != (uint32_t)-1)) {
+    if (r == MBEDTLS_ERR_X509_CERT_VERIFY_FAILED || (!t->any && flags != 0 && flags != (uint32_t)-1)) {
         *result = PW_CERT;
         *detail = (int32_t)flags;
     } else if (is_memory_error(r)) {
@@ -360,6 +376,11 @@ pw_tls_t *pw_tls_open(int conn, const char *host)
     (void)conn;
     (void)host;
     return NULL;
+}
+
+pw_tls_t *pw_tls_open_any(int conn, const char *host)
+{
+    return pw_tls_open(conn, host);
 }
 
 int pw_tls_handshake(pw_tls_t *t, int *result, int32_t *detail)

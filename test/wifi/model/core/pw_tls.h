@@ -23,6 +23,9 @@ int pw_tls_add_ca_pem(const char *pem, size_t len);
 /* A client on connection conn (plat_tcp_*), checking the name host.
  * NULL: no memory. */
 pw_tls_t *pw_tls_open(int conn, const char *host);
+/* The same for a printer on the home network, whose certificate is its own:
+ * the connection is encrypted, but nothing says who is at the other end. */
+pw_tls_t *pw_tls_open_any(int conn, const char *host);
 /* 1 = done, 0 = call again, -1 = failed: *result is PW_TLS, PW_CERT or
  * PW_MEMORY, *detail the mbedTLS code or the certificate flags. */
 int pw_tls_handshake(pw_tls_t *t, int *result, int32_t *detail);

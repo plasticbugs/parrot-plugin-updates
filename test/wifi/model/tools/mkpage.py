@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Transmit Files' page: page/send.html with page/send.css and page/send.js in
+"""Transmit Files' page: page/send.html with page/send.css, page/send.js and page/sd.js in
 it, as core/pw_page.c, which the adapter serves. The parrot is drawn here
 from the same 16x16 picture as the TV's.
 
@@ -61,7 +61,7 @@ def squeeze(js):
 
 def page():
     css = ''.join(x.strip() for x in read('send.css').split('\n'))
-    js = squeeze(read('send.js'))
+    js = squeeze(read('send.js') + read('sd.js'))
     html = '\n'.join(x for x in read('send.html').split('\n') if x)
     html = html.replace('<!--PARROT-->', parrot()).replace('/*CSS*/', css).replace('/*JS*/', js)
     sha = lambda s: "'sha256-%s'" % base64.b64encode(hashlib.sha256(s.encode()).digest()).decode()

@@ -38,11 +38,11 @@ cvfont_use(updates)                  # the 6x8 font with lower case: 40 columns
 
 # The plugin (docs/plugin-rules.md): the ID is yours for good; the version
 # is the release's tag without its v.
-cvcart_plugin(updates ID parrotcart.updates NAME "Online Updater" VERSION 0.3.1 BY "Parrot Cart"
+cvcart_plugin(updates ID parrotcart.updates NAME "Online Updater" VERSION 0.3.2 BY "Parrot Cart"
               ICON src/icon.txt README CART-README.md FILE UPDATES.CVP)
 
 # (Help shows the version: src/main.c has it too)
-file(STRINGS src/main.c app_version REGEX "^#define VERSION \"0.3.1\"")
+file(STRINGS src/main.c app_version REGEX "^#define VERSION \"0.3.2\"")
 if (NOT app_version)
     message(FATAL_ERROR "src/main.c's VERSION isn't this file's")
 endif()

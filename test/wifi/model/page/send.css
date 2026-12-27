@@ -42,7 +42,49 @@ li>button{min-height:2.5rem;padding:.2rem .8rem;flex:none}
 .bar{height:1.5rem;background:var(--deep);border-radius:.5rem;overflow:hidden;margin:1rem 0}
 .bar div{height:100%;width:0;background:var(--yellow)}
 .bad{color:#ff9a92}
+.warn{color:var(--yellow);font-weight:700}
 .good{color:var(--green)}
 .big{font-size:1.35rem;font-weight:700}
 footer{max-width:40rem;margin:2rem auto 0;padding:0 1rem 2rem;font-size:.9rem;color:var(--dim)}
 .sr{position:absolute;left:-99rem}
+nav{display:flex;gap:.5rem;margin:1rem 0 0}
+nav button{flex:1;background:var(--deep);color:var(--dim);padding:.6rem .4rem}
+nav button[aria-current]{background:var(--yellow);color:#000}
+.path{display:flex;flex-wrap:wrap;align-items:center;margin:.2rem 0}
+.path button{background:none;color:var(--yellow);font-weight:400;padding:.3rem .2rem;min-height:2.75rem;text-decoration:underline;overflow-wrap:anywhere;text-align:left}
+.path b{padding:.3rem .2rem;overflow-wrap:anywhere}
+.path i{color:var(--dim);font-style:normal;padding:0 .3rem}
+.tools{display:flex;gap:.8rem;margin:.5rem 0}
+.tools button{flex:1 1 0;padding:.5rem .6rem;min-height:2.9rem}
+.find{display:flex;align-items:center;gap:.7rem;margin:.8rem 0}
+input[type=search],input[type=text]{font:inherit;flex:1;min-width:0;width:100%;min-height:2.9rem;padding:.3rem .7rem;border-radius:.5rem;border:0;background:#fff;color:#000}
+.all{display:flex;align-items:center;gap:.8rem;min-height:2.9rem}
+.all input,.files input{width:1.6rem;height:1.6rem;flex:none;margin:0;accent-color:var(--yellow)}
+.files li{padding:0;gap:0;min-height:3.2rem}
+.files label{display:flex;align-items:center;gap:.8rem;flex:1 1 auto;min-width:0;min-height:3.2rem;padding:.4rem 0;cursor:pointer}
+.files label.tick{flex:0 0 auto;padding-right:.8rem}
+.files .n{flex:1 1 auto;min-width:0}
+.files .s{flex:none;color:var(--dim);padding-left:.8rem;font-size:.9rem}
+.files .open{flex:1 1 auto;min-width:0;background:none;text-align:left;padding:.4rem 0;display:flex;align-items:center;gap:.6rem;overflow-wrap:anywhere}
+.files .open::after{content:"\203a";margin-left:auto;padding:0 .4rem;font-size:1.5rem;line-height:1;color:var(--yellow)}
+.icon{width:1.4rem;height:1.4rem;flex:none;fill:var(--yellow)}
+.files .why{background:none;padding:0;width:2.4rem;min-width:2.4rem;min-height:3.2rem;text-align:left}
+.why .icon{fill:var(--dim);width:1.3rem;height:1.3rem;display:block;margin-left:.15rem}
+.files li{flex-wrap:wrap}
+.files li>.open,.files li>label,.files li>.n{flex-basis:0}
+.files li>label.tick{flex-basis:auto}
+.files .says{flex:1 0 100%;margin:0;padding:0 0 .6rem 2.4rem;color:var(--dim)}
+.files h3{margin:1.2rem 0 .2rem;font-size:1rem;color:var(--dim);font-weight:400;overflow-wrap:anywhere}
+.files li.h{border:0;min-height:0}
+.does{position:sticky;bottom:0;background:var(--deep);border-radius:.8rem .8rem 0 0;padding:.7rem 1rem;margin:1rem -1rem 0;display:flex;flex-wrap:wrap;gap:.6rem;align-items:center}
+.does p{flex:1 0 100%;margin:0}
+.does.four button{flex-basis:40%}
+@media(min-width:40rem){.does.four button{flex-basis:4.9rem}}
+dialog a{color:var(--yellow)}
+.does button{flex:1 1 4.9rem;padding:.5rem .3rem;min-height:2.9rem}
+#sdmove .row>*{flex-basis:7rem}
+button.red{background:var(--red);color:#000}
+dialog{border:0;border-radius:.8rem;background:var(--deep);color:var(--ink);width:min(32rem,calc(100vw - 2rem));max-height:calc(100vh - 2rem);padding:.4rem 1.2rem .6rem;overflow:auto}
+dialog::backdrop{background:#000c}
+dialog .bar{background:#000}
+dialog ul{max-height:12rem;overflow:auto}

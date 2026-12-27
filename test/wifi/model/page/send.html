@@ -23,6 +23,8 @@
 </form>
 </section>
 
+<nav id="tabs" hidden><button id="tabsend" aria-current="page">Send files</button><button id="tabsd">Your SD card</button></nav>
+
 <section id="pick" hidden>
 <h2 tabindex="-1">Pick your files</h2>
 <p>They go on the SD card in your cart. We sort them into the right folders.</p>
@@ -66,9 +68,25 @@
 <ul id="faillist"></ul>
 <div class="row"><button class="go" id="retry" hidden>Try those again</button><button id="more">Send more</button></div>
 </section>
+<section id="sd" hidden>
+<h2 tabindex="-1" id="sdhead">Your SD card</h2>
+<p class="dim" id="sdspace"></p>
+<div id="sdmove" class="group ask" hidden><p id="sdmovetext"></p><div class="row"><button class="go" id="movehere">Move here</button><button id="movenot">Cancel</button></div></div>
+<div id="sdpath" class="path"></div>
+<p id="sdbad" class="bad" role="alert"></p>
+<div class="row" id="sdretrybox" hidden><button class="go" id="sdretry">Try again</button></div>
+<div class="tools" id="sdtools"><button id="sdnew">New folder</button><button id="sdtrash">Trash</button></div>
+<label class="find" id="sdfindbox" hidden><span class="dim">Find</span><input id="sdfind" type="search" autocomplete="off" spellcheck="false"></label>
+<label class="all" id="sdallbox" hidden><input type="checkbox" id="sdall"><span>Select all</span></label>
+<ul id="sdlist" class="files"></ul>
+<p id="sdnote" class="dim" role="status"></p>
+<div class="row" id="sdmorebox" hidden><button id="sdmore">Show more</button></div>
+<div id="sdbar" class="does" role="region" aria-label="What to do with them" hidden></div>
+</section>
 <p id="live" role="status" class="sr"></p>
 </main>
-<footer>Files go straight from this device to your cart over your Wi-Fi. They aren't encrypted on the way, so use a network you trust.</footer>
+<dialog id="box" aria-labelledby="boxhead"><h2 id="boxhead" tabindex="-1"></h2><div id="boxbody"></div><div class="row" id="boxrow"></div></dialog>
+<footer>Files go straight between this device and your cart over your Wi-Fi. They aren't encrypted on the way, so use a network you trust.</footer>
 <script>/*JS*/</script>
 </body>
 </html>

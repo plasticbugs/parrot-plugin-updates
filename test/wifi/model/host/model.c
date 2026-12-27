@@ -1330,11 +1330,13 @@ int main(int argc, char **argv)
         else if (!strcmp(act_as, "0.2.1"))
             pw_opt_features = PW_FEAT_SETUP | PW_FEAT_BOOTSEL | PW_FEAT_FUJI | PW_FEAT_TNFS;
         else if (!strcmp(act_as, "0.2.2") || !strcmp(act_as, "0.2.3"))
-            pw_opt_features = PW_FEATURES & ~(PW_FEAT_JSON | PW_FEAT_SEND);
+            pw_opt_features = PW_FEATURES & ~(PW_FEAT_JSON | PW_FEAT_SEND | PW_FEAT_SEND_GET);
         else if (!strcmp(act_as, "0.2.4"))
-            pw_opt_features = PW_FEATURES & ~PW_FEAT_SEND;
-        else if (strcmp(act_as, "0.3.0"))
-            die("--act-as: 0.1.0, 0.2.0, 0.2.1, 0.2.2, 0.2.3, 0.2.4 or 0.3.0, not %s", act_as);
+            pw_opt_features = PW_FEATURES & ~(PW_FEAT_SEND | PW_FEAT_SEND_GET);
+        else if (!strcmp(act_as, "0.3.0"))
+            pw_opt_features = PW_FEATURES & ~PW_FEAT_SEND_GET;
+        else if (strcmp(act_as, "0.4.0"))
+            die("--act-as: 0.1.0, 0.2.0, 0.2.1, 0.2.2, 0.2.3, 0.2.4, 0.3.0 or 0.4.0, not %s", act_as);
         if (!pw_opt_version)
             pw_opt_version = act_as;
     }

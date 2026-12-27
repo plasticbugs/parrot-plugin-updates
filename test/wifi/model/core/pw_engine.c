@@ -952,6 +952,8 @@ static void on_frame(void *ctx, uint8_t type, uint8_t tag, const uint8_t *p, uin
     case PW_T_SEND_INFO:
     case PW_T_SEND_ANSWER:
     case PW_T_SEND_ACK:
+    case PW_T_SEND_FILE:
+    case PW_T_SEND_DATA:
         if (!pw_has(PW_FEAT_SEND))
             send_error(tag, PW_ERR_UNKNOWN, type);
         else

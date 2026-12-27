@@ -1,8 +1,8 @@
 /* Transmit Files' page (PROTOCOL.md "Send"): a small web server on the home
  * network, on only while the cart asks for it. A browser that has typed
- * the code on the TV may ask the cart things (POST /api/ask) and hand it
- * parts of files (PUT /api/part). What may be written, and where, is the
- * cart's to say: the adapter passes text and bytes along and knows nothing
+ * the code on the TV may ask the cart things (POST /api/ask), hand it parts
+ * of files (PUT /api/part) and be handed some (POST /api/get). What may be
+ * read or written, and where, is the cart's to say: the adapter passes text and bytes along and knows nothing
  * of folders or files.
  *
  * What keeps others out: it listens only between SEND START and SEND STOP
@@ -31,8 +31,8 @@
 #define CART_MS       25000u        /* the cart's answer */
 #define KEYS          4             /* browsers with a key at once */
 
-enum { C_FREE, C_HEAD, C_BODY, C_TURN, C_STREAM, C_ANSWER, C_DRAIN, C_SENDING };
-enum { K_OPEN, K_ASK, K_PART };
+enum { C_FREE, C_HEAD, C_BODY, C_TURN, C_STREAM, C_ANSWER, C_DRAIN, C_SENDING, C_GIVE };
+enum { K_OPEN, K_ASK, K_PART, K_GET };
 
 typedef struct {
     uint8_t state, kind, who, keep;
@@ -57,6 +57,14 @@ static mem_t *mem(void)
     void *p = pw_web_mem;       /* (only ever seen as this, or as setup's, never as the array it is) */
     return p;
 }
+/* the part of a file on its way to a browser: what the cart has sent of it
+ * and the browser's connection hasn't taken yet */
+static struct {
+    uint32_t left;                  /* bytes the cart has still to send */
+    uint32_t in, out;               /* counted since the part began */
+    uint32_t told;                  /* of out, what the cart knows of */
+    uint8_t buf[PW_SEND_WINDOW];
+} G;
 #define MEM (mem())
 #define C (MEM->conn)
 #define info (MEM->info)
@@ -224,6 +232,9 @@ static void start(uint8_t tag)
 }
 
 static void answered(const uint8_t *p, uint16_t n);
+static void file_start(uint32_t length);
+static void file_data(const uint8_t *p, uint32_t n);
+static void took(uint32_t n);
 
 void pw_send_request(uint8_t type, uint8_t tag, const uint8_t *p, uint16_t n)
 {
@@ -273,6 +284,14 @@ void pw_send_request(uint8_t type, uint8_t tag, const uint8_t *p, uint16_t n)
             U.asked = plat_ms();
         }
         break;
+    case PW_T_SEND_FILE:                    /* how long; no reply */
+        if (U.on && U.busy && tag == U.id && n == 4)
+            file_start(p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24);
+        break;
+    case PW_T_SEND_DATA:
+        if (U.on && U.busy && tag == U.id && n)
+            file_data(p, n);
+        break;
     }
 }
 
@@ -298,15 +317,16 @@ static const char *status_words(int status)
 
 /* the head, then body in out (or more, which stays where it is); what is
  * left of the request's own body goes first */
+enum { TEXT, PAGE, BYTES };
 static void respond(conn_t *c, int status, const char *body, size_t n, const char *more, uint32_t more_len, int page)
 {
     uint32_t now = plat_ms();
     int k = snprintf(c->out, OUT_MAX,
-                     "HTTP/1.1 %s\r\nContent-Type: text/%s; charset=utf-8\r\nContent-Length: %lu\r\n"
+                     "HTTP/1.1 %s\r\nContent-Type: %s\r\nContent-Length: %lu\r\n"
                      "Cache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\n"
                      "Cross-Origin-Resource-Policy: same-origin\r\nContent-Security-Policy: %s\r\nConnection: %s\r\n\r\n",
-                     status_words(status), page ? "html" : "plain", (unsigned long)(n + more_len),
-                     page ? pw_page_csp : "default-src 'none'; frame-ancestors 'none'", c->keep ? "keep-alive" : "close");
+                     status_words(status), page == BYTES ? "application/octet-stream" : page ? "text/html; charset=utf-8" : "text/plain; charset=utf-8", (unsigned long)(n + more_len),
+                     page == PAGE ? pw_page_csp : "default-src 'none'; frame-ancestors 'none'", c->keep ? "keep-alive" : "close");
     if (k < 0 || (size_t)k + n > OUT_MAX) {
         k = 0;                              /* (can't be: the texts are ours) */
         n = more_len = 0;
@@ -337,8 +357,58 @@ static void answered(const uint8_t *p, uint16_t n)
     U.busy = 0;
     if (U.conn >= 0) {
         conn_t *c = &C[U.conn];
+        if (c->state == C_GIVE) {           /* in the middle of a file: the card failed. Cut short, the browser asks again */
+            conn_drop(U.conn);
+            return;
+        }
         respond(c, 200, (const char *)p, n, NULL, 0, 0);
     }
+}
+
+/* tell the cart how much of its part a browser has, or that it's nobody's */
+static void took(uint32_t n)
+{
+    uint8_t p[4] = { (uint8_t)n, (uint8_t)(n >> 8), (uint8_t)(n >> 16), (uint8_t)(n >> 24) };
+    pw_send_frame(PW_EV_SEND_TOOK, U.id, p, 4);
+}
+
+static void file_start(uint32_t length)
+{
+    conn_t *c = U.conn >= 0 ? &C[U.conn] : NULL;
+    U.asked = plat_ms();
+    if (!c || c->kind != K_GET || c->state != C_ANSWER || !length || length > PW_SEND_PART_MAX) {
+        took(PW_SEND_GONE);
+        U.busy = 0;
+        if (c)
+            conn_drop(U.conn);
+        return;
+    }
+    respond(c, 200, "", 0, "", length, BYTES);
+    c->more_len = 0;                        /* (it comes through G instead) */
+    c->state = C_GIVE;
+    G.left = length;
+    G.in = G.out = G.told = 0;
+}
+
+static void file_data(const uint8_t *p, uint32_t n)
+{
+    if (U.conn < 0 || C[U.conn].state != C_GIVE || n > G.left || n > sizeof G.buf - (G.in - G.out)) {
+        took(PW_SEND_GONE);
+        U.busy = 0;
+        if (U.conn >= 0)
+            conn_drop(U.conn);
+        return;
+    }
+    for (uint32_t k = 0; k < n; ) {
+        uint32_t at = (G.in + k) % sizeof G.buf, m = sizeof G.buf - at;
+        if (m > n - k)
+            m = n - k;
+        memcpy(G.buf + at, p + k, m);
+        k += m;
+    }
+    G.in += n;
+    G.left -= n;
+    U.asked = U.bytes_at = plat_ms();
 }
 
 /* the cart's request ends without its answer */
@@ -566,12 +636,13 @@ static void on_head(conn_t *c, size_t n, uint32_t now)
             respond(c, 200, "", 0, info, U.info_len, 0);
         return;
     }
-    if (!strcmp(method, "POST") && !strcmp(api, "ask")) {
+    int file = !strcmp(api, "get");         /* an ask that a part of a file may answer */
+    if (!strcmp(method, "POST") && (file || !strcmp(api, "ask"))) {
         if (cl == -1 || !length || length > PW_SEND_TEXT_MAX) {
             say(c, 413, "bad");
             return;
         }
-        c->kind = K_ASK;
+        c->kind = file ? K_GET : K_ASK;
         c->length = length;
         c->state = C_BODY;
         return;
@@ -794,6 +865,48 @@ static int step(int id, uint32_t now)
         }
         return 1;
     }
+    case C_GIVE:
+        for (;;) {
+            int first = c->out_off < c->out_len;
+            uint32_t at = G.out % sizeof G.buf, len = first ? (uint32_t)(c->out_len - c->out_off) : G.in - G.out;
+            if (!first && len > sizeof G.buf - at)
+                len = sizeof G.buf - at;
+            if (!len)
+                break;
+            n = plat_srv_write(id, first ? (const uint8_t *)c->out + c->out_off : G.buf + at, (int)len);
+            if (n == PLAT_ERR || (n <= 0 && pw_since(now, c->last) >= IDLE_MS)) {
+                took(PW_SEND_GONE);
+                U.busy = 0;
+                conn_drop(id);
+                return 0;
+            }
+            if (n <= 0)
+                break;
+            if (first)
+                c->out_off = (uint16_t)(c->out_off + n);
+            else
+                G.out += (uint32_t)n;
+            c->last = now;
+        }
+        if (G.out - G.told >= 1024 || (G.out != G.told && G.out == G.in)) {
+            took(G.out - G.told);
+            G.told = G.out;
+            U.asked = now;                      /* (it may have waited for this) */
+        }
+        if (!G.left && G.out == G.in && c->out_off == c->out_len) {
+            U.busy = 0;
+            c->state = C_SENDING;               /* (nothing is left to: on to the next request) */
+            return 1;
+        }
+        if (G.out == G.in) {
+            c->last = now;                      /* it's the cart that is slow */
+            if (pw_since(now, U.asked) >= CART_MS) {
+                took(PW_SEND_GONE);
+                U.busy = 0;
+                conn_drop(id);
+            }
+        }
+        return 0;
     case C_ANSWER:
         if (pw_since(now, U.asked) >= CART_MS) {
             give_up(0);
@@ -860,7 +973,7 @@ static void give_turn(uint32_t now)
         U.turn = (uint8_t)id;
         next_id(id, now);
         c->began = c->last = now;
-        if (c->kind == K_ASK) {
+        if (c->kind != K_PART) {
             uint32_t n = c->length;
             memcpy(p + 1, c->in, n);
             c->in_len = (uint16_t)(c->in_len - n);

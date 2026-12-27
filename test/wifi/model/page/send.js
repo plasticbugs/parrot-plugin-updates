@@ -1,10 +1,12 @@
 'use strict';
 const $ = id => document.getElementById(id);
-const screens = ['code', 'pick', 'list', 'there', 'busy', 'done'];
+const screens = ['code', 'pick', 'list', 'there', 'busy', 'done', 'sd'];
 let key = '', items = [], card = null, stopped = false, mode = 'new', resume = null;
 
 const show = (...names) => {
   for (const s of screens) $(s).hidden = !names.includes(s);
+  $('tabs').hidden = !card || !card.manage || ['code', 'there', 'busy'].includes(names[0]);
+  for (const [t, on] of [['tabsd', names[0] === 'sd'], ['tabsend', names[0] !== 'sd']]) on ? $(t).setAttribute('aria-current', 'page') : $(t).removeAttribute('aria-current');
   const h = $(names[0]).querySelector('h2');
   if (h) h.focus({preventScroll: true});
   scrollTo(0, 0);
@@ -23,10 +25,11 @@ const make = (tag, text, cls) => {
 // ---- talking to the cart
 class Trouble extends Error { constructor(kind) { super(kind); this.kind = kind; } }
 
-async function call(method, path, body, ms) {
+async function call(method, path, body, ms, file) {
   const quit = new AbortController(), t = setTimeout(() => quit.abort(), ms || 40000);
   try {
     const r = await fetch('/api/' + path, {method, body, headers: {'X-Parrot-Key': key || 'none'}, signal: quit.signal, cache: 'no-store'});
+    if (file && r.ok && /^application/.test(r.headers.get('Content-Type'))) return {ok: true, bytes: new Uint8Array(await r.arrayBuffer())};
     const text = await r.text();
     if (r.status === 401) throw new Trouble('key');
     if (r.status === 503 || r.status === 504) throw new Trouble('later');
@@ -39,8 +42,10 @@ async function call(method, path, body, ms) {
 }
 
 // again and again for a while: Wi-Fi drops, phones doze
+let again = false;                       // the last question was asked more than once
 async function steady(method, path, body, ms) {
   const t0 = Date.now();
+  again = false;
   for (let k = 0; ; k++) {
     try {
       const r = await call(method, path, body, ms);
@@ -48,6 +53,7 @@ async function steady(method, path, body, ms) {
       return r;
     } catch (e) {
       if (stopped) throw new Trouble('stop');
+      again = true;
       if (e.kind === 'key' || Date.now() - t0 > 90000) throw e;
       if (k) $('trouble').textContent = 'Lost touch with the cart. Trying again...';
       await sleep(Math.min(5000, 300 << k));
@@ -65,7 +71,7 @@ async function open(code) {
     if (r.ok) {
       key = r.text.split('\n')[1];
       await readCard();
-      if (resume) { const go = resume; resume = null; show('busy'); go(); }
+      if (resume) { const go = resume; resume = null; go(); }
       else home();
       return;
     }
@@ -92,10 +98,11 @@ $('num').oninput = () => { const v = $('num').value.replace(/\D/g, ''); if (v !=
 // ---- what the card has: its folders, plugins and the files the plugins need
 async function readCard() {
   const r = await steady('GET', 'card');
-  card = {max: Infinity, homes: [], plugs: new Map(), needs: new Map()};
+  card = {max: Infinity, manage: false, homes: [], plugs: new Map(), needs: new Map()};
   for (const line of r.text.split('\n')) {
     const [what, a, b, c] = line.split('\t');
     if (what === 'max') card.max = +a;
+    else if (what === 'manage') card.manage = true;
     else if (what === 'home') {
       const h = card.homes.find(x => x.to.toLowerCase() === a.toLowerCase());
       if (h) { if (!h.name.split(', ').includes(b)) h.name += ', ' + b; h.exts.push(...c.split(' ').filter(Boolean)); }
@@ -365,7 +372,7 @@ $('stop').onclick = () => { stopped = true; $('stop').disabled = true; };
 
 function lost(e, again) {
   if (e.kind === 'key') {
-    resume = again;
+    resume = () => { show('busy'); again(); };
     show('code');
     $('codebad').textContent = 'Type the code on the TV again to go on.';
     return;

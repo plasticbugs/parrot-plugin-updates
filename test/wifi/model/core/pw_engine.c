@@ -77,6 +77,12 @@ static int send_frame(uint8_t type, uint8_t tag, const uint8_t *p, uint16_t n)
     return 0;
 }
 
+size_t pw_out_room(void)
+{
+    size_t r = oq_room();
+    return r > 7 + OUT_RESERVE ? r - 7 - OUT_RESERVE : 0;
+}
+
 int pw_send_frame(uint8_t type, uint8_t tag, const uint8_t *p, uint16_t n)
 {
     return send_frame(type, tag, p, n);
@@ -565,7 +571,7 @@ void pw_req_get(pw_who_t w, uint32_t window, const char *url, size_t n)
 
 void pw_req_get_src(pw_who_t w, uint32_t window, const char *url, size_t n, int tnfs)
 {
-    if (G.active) {
+    if (G.active || pw_send_on()) {
         busy(w, PW_T_GET);
         return;
     }
@@ -702,7 +708,7 @@ void pw_req_scan(pw_who_t w)
         S.has_owner = 1;
         return;
     }
-    if (G.active || W.req || W.state == PW_ST_JOINING || S.running) {
+    if (G.active || W.req || W.state == PW_ST_JOINING || S.running || pw_send_on()) {
         busy(w, PW_T_SCAN);
         return;
     }
@@ -744,7 +750,7 @@ int pw_scan_for_setup(void)
 
 void pw_req_join(pw_who_t w, const uint8_t *ssid, int ssid_len, const uint8_t *pw, int pw_len, int save)
 {
-    if (G.active || W.req) {
+    if (G.active || W.req || pw_send_on()) {
         busy(w, PW_T_JOIN);
         return;
     }
@@ -778,9 +784,14 @@ void pw_req_join(pw_who_t w, const uint8_t *ssid, int ssid_len, const uint8_t *p
     join_begin(&c, plat_ms());
 }
 
+int pw_busy_for_send(void)
+{
+    return G.active || W.req || S.running || pw_setup_on();
+}
+
 void pw_req_forget(pw_who_t w)
 {
-    if (G.active || W.req) {
+    if (G.active || W.req || pw_send_on()) {
         busy(w, PW_T_FORGET);
         return;
     }
@@ -808,6 +819,7 @@ static void on_frame(void *ctx, uint8_t type, uint8_t tag, const uint8_t *p, uin
     (void)ctx;
     pw_who_t w = { 0, tag, 0 };
     plat_log_frame(0, type, tag, n);
+    pw_send_heard(plat_ms());
     switch (type) {
     case PW_T_HELLO: {
         /* protocol 2: the payload may be one byte, the host's newest
@@ -903,6 +915,8 @@ static void on_frame(void *ctx, uint8_t type, uint8_t tag, const uint8_t *p, uin
             send_error(tag, PW_ERR_UNKNOWN, type);
         else if (type == PW_T_BOOTSEL ? (n != 8 || memcmp(p, PW_BOOTSEL_MAGIC, 8) != 0) : n != 0)
             send_error(tag, PW_ERR_PAYLOAD, type);
+        else if (type == PW_T_SETUP && pw_send_on())
+            send_error(tag, PW_ERR_BUSY, type);
         else if (type == PW_T_SETUP)
             pw_setup_start(w);
         else if (type == PW_T_SETUP_STOP)
@@ -932,6 +946,16 @@ static void on_frame(void *ctx, uint8_t type, uint8_t tag, const uint8_t *p, uin
             r[1] = s_power_save;
             send_frame(PW_R_POWER_SAVE, tag, r, 2);
         }
+        break;
+    case PW_T_SEND_START:
+    case PW_T_SEND_STOP:
+    case PW_T_SEND_INFO:
+    case PW_T_SEND_ANSWER:
+    case PW_T_SEND_ACK:
+        if (!pw_has(PW_FEAT_SEND))
+            send_error(tag, PW_ERR_UNKNOWN, type);
+        else
+            pw_send_request(type, tag, p, n);
         break;
     default:
         if (type >= 0x10 && type <= 0x1F && !pw_opt_protocol1 && pw_fuji_request(type, tag, p, n))
@@ -970,6 +994,7 @@ static void bootsel_poll(uint32_t now)
     if (s_bootsel && ((s_oq_len == 0 && pw_since(now, s_bootsel_at) >= 50) ||
                       pw_since(now, s_bootsel_at) >= 500)) {
         s_bootsel = 0;
+        pw_send_off("bootsel");
         pw_setup_reset();
         plat_bootsel();
     }
@@ -1008,7 +1033,7 @@ static void led_poll(uint32_t now)
         break;
     case PW_ST_ONLINE:
         on = 1;
-        if (G.active && pw_since(now, G.last_data) < 250)
+        if ((G.active && pw_since(now, G.last_data) < 250) || pw_send_moving(now))
             on = (now % 180) >= 60;         /* flicker while bytes move */
         break;
     default: {                              /* OFFLINE: two short blinks */
@@ -1041,6 +1066,7 @@ void pw_start(void)
     memset(&S, 0, sizeof S);
     memset(&G, 0, sizeof G);
     clear_io();
+    pw_send_off(NULL);
     pw_setup_reset();
     s_bootsel = 0;
     pw_fuji_init();
@@ -1069,6 +1095,7 @@ void pw_host_reset(void)
         src_stop();
         G.active = 0;
     }
+    pw_send_off("the host went away");
     pw_setup_host_gone();
     pw_fuji_reset();
     if (!s_power_save && pw_power_save(1))
@@ -1102,6 +1129,7 @@ void pw_poll(void)
     wifi_poll(now);
     get_poll(now);
     pw_setup_poll(now);
+    pw_send_poll(now);
     pw_fuji_poll(now);
     report_changes();
     oq_drain();

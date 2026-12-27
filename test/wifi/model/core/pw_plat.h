@@ -101,10 +101,12 @@ int  plat_ap_start(const char *ssid, const char *password);
 void plat_ap_stop(void);
 int  plat_ap_clients(void);             /* phones joined now (an ioctl: not every loop) */
 const char *plat_ap_host(void);         /* the web server's address as a browser has it: "192.168.4.1" */
-/* The web server's connections, PLAT_SRV_MAX at most: a new one's id
- * (0 .. PLAT_SRV_MAX-1), or -1. Read and write as for TCP above; close
- * sends what was written first. */
-#define PLAT_SRV_MAX 4
+/* The web server's connections (setup's page, or Transmit Files' below: never
+ * both), PLAT_AP_CONNS or PLAT_SRV_MAX of them at most: a new one's id
+ * (from 0), or -1. Read and write as for TCP above; close sends what was
+ * written first. */
+#define PLAT_AP_CONNS 4
+#define PLAT_SRV_MAX 6
 int  plat_srv_accept(void);
 int  plat_srv_read(int id, uint8_t *buf, int max);
 int  plat_srv_write(int id, const uint8_t *buf, int len);
@@ -113,6 +115,22 @@ void plat_random(uint8_t *buf, int n);  /* for setup's password */
 void plat_board_id(uint8_t id[8]);      /* for setup's network name */
 /* Restart in the USB bootloader (the Mac model: hang up, as a replug). */
 void plat_bootsel(void);
+
+/* ---- Transmit Files (0.3.0, PROTOCOL.md "Send") ----
+ * The same small web server on the home network instead: port 80 of the
+ * station's address. It listens only between start and stop. */
+int  plat_web_start(void);              /* 0 = listening */
+void plat_web_stop(void);
+/* The address a browser uses: "192.168.1.23" (the Mac model: 127.0.0.1 and
+ * its port), for the IP the engine has. */
+void plat_web_host(const uint8_t ip[4], char *out, int max);
+/* mDNS's multicast socket (224.0.0.251, port 5353). open: 0 = joined. send:
+ * to the group, or to one address when to isn't NULL. recv: a datagram's
+ * length, 0 if none. */
+int  plat_mcast_open(void);
+int  plat_mcast_send(const uint8_t *buf, int len, const uint8_t to[4], uint16_t port);
+int  plat_mcast_recv(uint8_t *buf, int max, uint8_t from[4], uint16_t *port);
+void plat_mcast_close(void);
 
 /* ---- UDP ---- */
 /* A UDP socket on local port lport (0, or lport taken: any free port).

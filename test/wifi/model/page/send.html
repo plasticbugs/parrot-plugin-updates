@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>Transmit Files to Parrot Cart</title>
+<link rel="icon" href="data:,">
+<style>/*CSS*/</style>
+</head>
+<body>
+<header><div><!--PARROT--><h1>Transmit Files</h1></div><div class="stripe"></div></header>
+<main>
+<noscript><p>This page needs JavaScript. Turn it on in your browser and open the page again.</p></noscript>
+
+<section id="code" hidden>
+<h2 tabindex="-1">Type the code on your TV</h2>
+<form id="codeform">
+<p><label for="num" class="dim">It's the 4 numbers on the Transmit Files screen.</label></p>
+<p><input id="num" inputmode="numeric" pattern="[0-9]*" maxlength="4" autocomplete="off" aria-describedby="codebad"></p>
+<p id="codebad" class="bad" role="alert"></p>
+<div class="row"><button class="go">Connect</button></div>
+</form>
+</section>
+
+<section id="pick" hidden>
+<h2 tabindex="-1">Pick your files</h2>
+<p>They go on the SD card in your cart. We sort them into the right folders.</p>
+<div class="drop" id="drop">
+<div class="row">
+<div class="pick go"><span>Choose files</span><input id="files" type="file" multiple aria-label="Choose files"></div>
+<div class="pick" id="folderpick" hidden><span>Choose a folder</span><input id="folder" type="file" webkitdirectory aria-label="Choose a folder"></div>
+</div>
+<p class="dim" id="drophint" hidden>Or drop files and folders here.</p>
+</div>
+<p id="pickbad" class="bad" role="alert"></p>
+</section>
+
+<section id="list" hidden>
+<div id="groups"></div>
+<label class="keep" id="keepbox" hidden><input type="checkbox" id="keep" checked><span>Keep the folders inside your folder</span></label>
+<div class="row"><button class="go" id="send"></button><button id="clear">Clear the list</button></div>
+</section>
+
+<section id="there" hidden>
+<h2 tabindex="-1" id="therehead"></h2>
+<ul id="therelist"></ul>
+<div class="row"><button class="go" id="skip">Skip them</button><button id="replace">Replace them</button><button id="both">Keep both</button></div>
+<p class="dim">Skip leaves the ones on the card as they are. Keep both adds a number to the new name.</p>
+<button class="text" id="back">Go back</button>
+</section>
+
+<section id="busy" hidden>
+<h2 tabindex="-1" id="busyhead">Sending</h2>
+<p id="now" class="dim"></p>
+<div class="bar" role="progressbar" aria-label="Progress" aria-valuemin="0" aria-valuemax="100" id="bar"><div></div></div>
+<p id="left"></p>
+<p id="trouble" class="bad" role="status"></p>
+<p class="dim">Keep this page open until it's done.</p>
+<div class="row"><button class="go" id="goon" hidden>Try again</button><button id="stop">Stop</button></div>
+</section>
+
+<section id="done" hidden>
+<h2 tabindex="-1" id="donehead"></h2>
+<p id="donetext"></p>
+<ul id="faillist"></ul>
+<div class="row"><button class="go" id="retry" hidden>Try those again</button><button id="more">Send more</button></div>
+</section>
+<p id="live" role="status" class="sr"></p>
+</main>
+<footer>Files go straight from this device to your cart over your Wi-Fi. They aren't encrypted on the way, so use a network you trust.</footer>
+<script>/*JS*/</script>
+</body>
+</html>

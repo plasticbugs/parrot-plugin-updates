@@ -30,7 +30,9 @@ typedef struct {
     char out[OUT_MAX];
 } conn_t;
 
-static conn_t C[PLAT_SRV_MAX];
+uint64_t pw_web_mem[PW_WEB_MEM / 8];
+#define C ((conn_t *)(void *)pw_web_mem)
+typedef char setup_fits[sizeof(conn_t) * PLAT_AP_CONNS <= PW_WEB_MEM ? 1 : -1];
 
 static struct {
     uint8_t on;
@@ -149,7 +151,7 @@ static void stop_now(void)
 {
     if (!U.on)
         return;
-    for (int i = 0; i < PLAT_SRV_MAX; i++)
+    for (int i = 0; i < PLAT_AP_CONNS; i++)
         conn_drop(&C[i], i);
     plat_ap_stop();
     U.on = 0;
@@ -161,14 +163,13 @@ void pw_setup_reset(void)
 {
     stop_now();
     memset(&U, 0, sizeof U);
-    for (int i = 0; i < PLAT_SRV_MAX; i++)
-        conn_drop(&C[i], i);
 }
 
 void pw_setup_start(pw_who_t w)
 {
     uint8_t result = PW_SU_OK;
     uint32_t now = plat_ms();
+    pw_send_off("setup");                   /* (one web server at a time) */
     if (plat_radio_missing()) {
         result = PW_SU_NO_RADIO;
     } else if (U.on) {
@@ -179,6 +180,7 @@ void pw_setup_start(pw_who_t w)
             plat_log("setup: the network didn't start");
             result = PW_SU_FAILED;
         } else {
+            memset(C, 0, sizeof(conn_t) * PLAT_AP_CONNS);
             U.on = 1;
             U.started = now;
             U.phones_at = now;
@@ -659,9 +661,9 @@ static int request_in(conn_t *c)
 
 static void serve(uint32_t now)
 {
-    for (int tries = 0; tries < PLAT_SRV_MAX; tries++) {
+    for (int tries = 0; tries < PLAT_AP_CONNS; tries++) {
         int id = plat_srv_accept();
-        if (id < 0 || id >= PLAT_SRV_MAX)
+        if (id < 0 || id >= PLAT_AP_CONNS)
             break;
         conn_t *c = &C[id];
         memset(c->in, 0, sizeof c->in);
@@ -670,7 +672,7 @@ static void serve(uint32_t now)
         c->in_len = c->out_len = c->out_off = 0;
         c->last = now;
     }
-    for (int id = 0; id < PLAT_SRV_MAX; id++) {
+    for (int id = 0; id < PLAT_AP_CONNS; id++) {
         conn_t *c = &C[id];
         if (!c->used)
             continue;

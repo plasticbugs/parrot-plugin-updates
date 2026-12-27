@@ -6,7 +6,7 @@
 #include <stdint.h>
 #include <stddef.h>
 
-#define PW_FW_VERSION    "0.2.4"
+#define PW_FW_VERSION    "0.3.0"
 #define PW_BOARD         "pico2_w"
 #define PW_PROTOCOL      2          /* the newest it speaks; an empty HELLO gets 1 */
 #define PW_MAX_PAYLOAD   1024
@@ -33,12 +33,34 @@ enum {
     PW_R_SETUP = 0x89, PW_R_SETUP_STOP = 0x8A, PW_R_BOOTSEL = 0x8B,
     PW_R_WIFI_INFO = 0x8C, PW_R_POWER_SAVE = 0x8D, PW_EV_SETUP = 0xC3
 };
+/* protocol 2, Transmit Files' page (PROTOCOL.md "Send", 0.3.0): requests
+ * 0x20-0x24 and events 0xD0-0xD4 */
+enum {
+    PW_T_SEND_START = 0x20, PW_T_SEND_STOP = 0x21, PW_T_SEND_INFO = 0x22,
+    PW_T_SEND_ANSWER = 0x23, PW_T_SEND_ACK = 0x24
+};
+enum {
+    PW_R_SEND_START = 0xA0, PW_R_SEND_STOP = 0xA1, PW_R_SEND_INFO = 0xA2,
+    PW_EV_SEND = 0xD0, PW_EV_ASK = 0xD1, PW_EV_PART = 0xD2, PW_EV_PART_DATA = 0xD3, PW_EV_PART_END = 0xD4
+};
+/* SEND START's result */
+enum { PW_SD_OK = 0, PW_SD_NO_RADIO = 1, PW_SD_NOT_ONLINE = 2, PW_SD_FAILED = 3 };
+/* the page's phases (the SEND event) */
+enum { PW_SP_OFF = 0, PW_SP_WAITING = 1, PW_SP_PAGE = 2, PW_SP_WRONG = 3, PW_SP_LOCKED = 4, PW_SP_IN = 5 };
+#define PW_SEND_WINDOW     4096u    /* part bytes on their way to the cart, at most */
+#define PW_SEND_INFO_MAX   12288u   /* the card's text (SEND INFO) */
+#define PW_SEND_TEXT_MAX   1000u    /* an ask, or an answer */
+#define PW_SEND_PART_MAX   262144u  /* a part of a file */
+#define PW_SEND_TRIES      5        /* wrong codes before a new code */
+#define PW_SEND_CODES      3        /* codes before it locks */
+#define PW_SEND_SILENT_MS  20000u   /* nothing from the cart: the page closes */
 /* HELLO's features (protocol 2): bits 0-7 the adapter's own, 8 and up FujiNet's */
 #define PW_FEAT_SETUP     0x0001u   /* SETUP and SETUP_STOP */
 #define PW_FEAT_BOOTSEL   0x0002u   /* BOOTSEL: restart in the USB bootloader */
 #define PW_FEAT_NO_RADIO  0x0004u   /* no Wi-Fi chip answered: a Pico 2, not a Pico 2 W */
 #define PW_FEAT_WIFI_INFO 0x0008u   /* WIFI_INFO: addresses, gateway, DNS, MAC, BSSID (0.2.2) */
 #define PW_FEAT_POWER     0x0010u   /* POWER_SAVE: the radio's power save off and on (0.2.2) */
+#define PW_FEAT_SEND      0x0020u   /* SEND: a page on the home network that hands files to the cart (0.3.0) */
 /* bits 8 to 15 are FujiNet's */
 #define PW_FEAT_FUJI      0x0100u   /* FUJI and FUJI RESET */
 #define PW_FEAT_TNFS      0x0200u   /* TNFS GET and TNFS STAT */
@@ -46,7 +68,7 @@ enum {
 #define PW_FEAT_JSON      0x0800u   /* the N: units' JSON channel mode: $FC 1, PARSE, QUERY (0.2.4) */
 /* what this firmware has (NO_RADIO is added at run time) */
 #define PW_FEATURES       (PW_FEAT_SETUP | PW_FEAT_BOOTSEL | PW_FEAT_WIFI_INFO | PW_FEAT_POWER | \
-                           PW_FEAT_FUJI | PW_FEAT_TNFS | PW_FEAT_TNFS_DIR | PW_FEAT_JSON)
+                           PW_FEAT_SEND | PW_FEAT_FUJI | PW_FEAT_TNFS | PW_FEAT_TNFS_DIR | PW_FEAT_JSON)
 #define PW_BOOTSEL_MAGIC  "BOOTSEL!"    /* BOOTSEL's payload, all 8 bytes */
 /* SETUP's result */
 enum { PW_SU_OK = 0, PW_SU_NO_RADIO = 1, PW_SU_FAILED = 2 };

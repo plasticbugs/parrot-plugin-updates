@@ -61,6 +61,13 @@ static const char USAGE[] =
     "  --log FILE           a line per frame, connect, redirect and result\n"
     "  --setup-port N       setup mode's web page on 127.0.0.1:N (the phone's\n"
     "                       side; the first visit counts as a phone joining)\n"
+    "  --send-port N        Transmit Files' page on 127.0.0.1:N, while it is on\n"
+    "                       (without it, SEND START fails)\n"
+    "  --send-shown HOST    what the page's address is said to be (it still listens\n"
+    "                       on 127.0.0.1): a browser must ask for that Host\n"
+    "  --send-rate BPS      at most this many bytes a second from browsers\n"
+    "  --send-latency-ms N  each read from a browser waits N ms (a slow phone)\n"
+    "  --send-drop N        cut a browser's connection after each N bytes from it\n"
     "  --no-radio           a Pico 2 with no Wi-Fi chip\n"
     "  --fw-version X       HELLO says this version (default " PW_FW_VERSION ")\n"
     "  --protocol1          answer as Parrot Wi-Fi 0.1.0 did: protocol 1 only\n"
@@ -69,7 +76,8 @@ static const char USAGE[] =
     "                       0.2.1 (and FujiNet and TNFS, without 0.2.2's TNFS\n"
     "                       folders, Wi-Fi details and power save), 0.2.2 or\n"
     "                       0.2.3 (the same features, without 0.2.4's JSON)\n"
-    "                       or 0.2.4\n"
+    "                       or 0.2.4 (without 0.3.0's page for Transmit Files) or\n"
+    "                       0.3.0\n"
     "  --bootsel-log FILE   BOOTSEL appends a line here, then the session ends\n"
     "                       (the adapter left for its USB bootloader)\n";
 
@@ -98,6 +106,10 @@ static uint32_t g_join_ms = 1500;
 static int g_online = -1;               /* --online: that network's place in g_nets */
 static uint32_t g_latency_ms, g_ps_ms, g_loss_pct;
 static int g_setup_port;
+static int g_send_port;
+static const char *g_send_shown;
+static uint64_t g_send_rate, g_send_drop;
+static uint32_t g_send_latency;
 static int g_no_radio;
 static const char *g_bootsel_log;
 static int g_bootsel_now;
@@ -203,6 +215,19 @@ static const char *type_name(uint8_t t)
     case 0x91: return "FRESET";
     case 0x93: return "TNFSSTAT";
     case 0xC8: return "FUJIEV";
+    case 0x20: return "SSTART";
+    case 0x21: return "SSTOP";
+    case 0x22: return "SINFO";
+    case 0x23: return "SANSW";
+    case 0x24: return "SACK";
+    case 0xA0: return "SSTART";
+    case 0xA1: return "SSTOP";
+    case 0xA2: return "SINFO";
+    case 0xD0: return "SENDEV";
+    case 0xD1: return "ASK";
+    case 0xD2: return "PART";
+    case 0xD3: return "PDATA";
+    case 0xD4: return "PEND";
     case 0xFF: return "ERROR";
     default: return "?";
     }
@@ -871,7 +896,48 @@ static struct {
     int fd[PLAT_SRV_MAX];
     int phones;
     char host[32];
-} g_ap = { 0, -1, { -1, -1, -1, -1 }, 0, "" };
+    int conns;                  /* how many at once */
+    int web;                    /* Transmit Files' page, not setup's */
+    uint64_t got[PLAT_SRV_MAX]; /* bytes from each (--send-drop) */
+    uint32_t ready_at[PLAT_SRV_MAX];    /* --send-latency-ms */
+    uint64_t rate_bytes;
+    uint32_t rate_t0;
+} g_ap = { 0, -1, { -1, -1, -1, -1, -1, -1 }, 0, "", PLAT_AP_CONNS, 0, {0}, {0}, 0, 0 };
+
+/* listen on 127.0.0.1, and nowhere else */
+static int listen_local(int port, const char *who)
+{
+    int fd = socket(AF_INET, SOCK_STREAM, 0);
+    int one = 1;
+    struct sockaddr_in a;
+    memset(&a, 0, sizeof a);
+    a.sin_family = AF_INET;
+    a.sin_port = htons((uint16_t)port);
+    a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    if (fd >= 0)
+        setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);
+    if (fd < 0 || bind(fd, (struct sockaddr *)&a, sizeof a) != 0 || listen(fd, 8) != 0) {
+        logline("%s: can't listen on port %d: %s", who, port, strerror(errno));
+        if (fd >= 0)
+            close(fd);
+        return -1;
+    }
+    set_nonblock(fd);
+    return fd;
+}
+
+static void drop_conns(void)
+{
+    for (int i = 0; i < PLAT_SRV_MAX; i++)
+        if (g_ap.fd[i] >= 0) {
+            close(g_ap.fd[i]);
+            g_ap.fd[i] = -1;
+        }
+    if (g_ap.listen_fd >= 0) {
+        close(g_ap.listen_fd);
+        g_ap.listen_fd = -1;
+    }
+}
 
 int plat_radio_missing(void)
 {
@@ -886,39 +952,18 @@ int plat_ap_start(const char *ssid, const char *password)
     g_ap.on = 1;
     g_ap.phones = 0;
     logline("setup: network %s up", ssid);
-    if (g_setup_port && g_ap.listen_fd < 0) {
-        int fd = socket(AF_INET, SOCK_STREAM, 0);
-        int one = 1;
-        struct sockaddr_in a;
-        memset(&a, 0, sizeof a);
-        a.sin_family = AF_INET;
-        a.sin_port = htons((uint16_t)g_setup_port);
-        a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-        setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);
-        if (fd < 0 || bind(fd, (struct sockaddr *)&a, sizeof a) != 0 || listen(fd, 8) != 0) {
-            logline("setup: can't listen on port %d: %s", g_setup_port, strerror(errno));
-            if (fd >= 0)
-                close(fd);
-            g_ap.on = 0;
-            return -1;
-        }
-        set_nonblock(fd);
-        g_ap.listen_fd = fd;
+    g_ap.conns = PLAT_AP_CONNS;
+    if (g_setup_port && g_ap.listen_fd < 0 && (g_ap.listen_fd = listen_local(g_setup_port, "setup")) < 0) {
+        g_ap.on = 0;
+        return -1;
     }
     return 0;
 }
 
 void plat_ap_stop(void)
 {
-    for (int i = 0; i < PLAT_SRV_MAX; i++)
-        if (g_ap.fd[i] >= 0) {
-            close(g_ap.fd[i]);
-            g_ap.fd[i] = -1;
-        }
-    if (g_ap.listen_fd >= 0) {
-        close(g_ap.listen_fd);
-        g_ap.listen_fd = -1;
-    }
+    if (!g_ap.web)
+        drop_conns();
     if (g_ap.on)
         logline("setup: network down");
     g_ap.on = 0;
@@ -939,12 +984,73 @@ const char *plat_ap_host(void)
     return g_ap.host;
 }
 
+/* ---------------- Transmit Files' page ---------------- */
+
+int plat_web_start(void)
+{
+    if (!g_send_port || g_ap.on || g_ap.web)
+        return -1;
+    g_ap.listen_fd = listen_local(g_send_port, "send");
+    if (g_ap.listen_fd < 0)
+        return -1;
+    g_ap.conns = PLAT_SRV_MAX;
+    g_ap.web = 1;
+    logline("send: listening on 127.0.0.1:%d", g_send_port);
+    return 0;
+}
+
+void plat_web_stop(void)
+{
+    if (!g_ap.web)
+        return;
+    drop_conns();
+    g_ap.web = 0;
+    logline("send: closed");
+}
+
+void plat_web_host(const uint8_t ip[4], char *out, int max)
+{
+    (void)ip;
+    if (g_send_shown)
+        snprintf(out, (size_t)max, "%s", g_send_shown);
+    else
+        snprintf(out, (size_t)max, "127.0.0.1:%d", g_send_port);
+}
+
+/* multicast: a line in the log, and nothing on any network */
+int plat_mcast_open(void)
+{
+    return 0;
+}
+
+int plat_mcast_send(const uint8_t *buf, int len, const uint8_t to[4], uint16_t port)
+{
+    (void)buf;
+    (void)to;
+    (void)port;
+    logline("mdns: %d bytes (not sent: the model)", len);
+    return len;
+}
+
+int plat_mcast_recv(uint8_t *buf, int max, uint8_t from[4], uint16_t *port)
+{
+    (void)buf;
+    (void)max;
+    (void)from;
+    (void)port;
+    return 0;
+}
+
+void plat_mcast_close(void)
+{
+}
+
 int plat_srv_accept(void)
 {
     if (g_ap.listen_fd < 0)
         return -1;
     int slot = -1;
-    for (int i = 0; i < PLAT_SRV_MAX; i++)
+    for (int i = 0; i < g_ap.conns; i++)
         if (g_ap.fd[i] < 0) {
             slot = i;
             break;
@@ -956,6 +1062,8 @@ int plat_srv_accept(void)
         return -1;
     set_nonblock(fd);
     g_ap.fd[slot] = fd;
+    g_ap.got[slot] = 0;
+    g_ap.ready_at[slot] = plat_ms();
     g_ap.phones = 1;                /* someone is on the network */
     return slot;
 }
@@ -964,7 +1072,32 @@ int plat_srv_read(int id, uint8_t *buf, int max)
 {
     if (id < 0 || id >= PLAT_SRV_MAX || g_ap.fd[id] < 0)
         return PLAT_ERR;
+    if (g_ap.web) {
+        uint32_t now = plat_ms();
+        if (g_send_rate) {              /* all browsers together, in steps of 20 ms */
+            if (pw_since(now, g_ap.rate_t0) >= 20) {
+                g_ap.rate_t0 = now;
+                g_ap.rate_bytes = 0;
+            }
+            uint64_t most = g_send_rate / 50 + 1;
+            if (g_ap.rate_bytes >= most)
+                return 0;
+            if ((uint64_t)max > most - g_ap.rate_bytes)
+                max = (int)(most - g_ap.rate_bytes);
+        }
+        if (g_send_latency && (int32_t)(now - g_ap.ready_at[id]) < 0)
+            return 0;
+        if (g_send_drop && g_ap.got[id] >= g_send_drop) {
+            logline("send: cut connection %d after %llu bytes", id, (unsigned long long)g_ap.got[id]);
+            return PLAT_ERR;
+        }
+    }
     ssize_t n = read(g_ap.fd[id], buf, (size_t)max);
+    if (n > 0) {
+        g_ap.got[id] += (uint64_t)n;
+        g_ap.rate_bytes += (uint64_t)n;
+        g_ap.ready_at[id] = plat_ms() + g_send_latency;
+    }
     if (n == 0)
         return PLAT_EOF;
     if (n < 0)
@@ -1176,6 +1309,11 @@ int main(int argc, char **argv)
         else if (!strcmp(a, "--no-radio")) g_no_radio = 1;
         else if (!strcmp(a, "--fw-version")) { NEED(); pw_opt_version = v; }
         else if (!strcmp(a, "--protocol1")) pw_opt_protocol1 = 1;
+        else if (!strcmp(a, "--send-port")) { NEED(); g_send_port = atoi(v); }
+        else if (!strcmp(a, "--send-rate")) { NEED(); g_send_rate = strtoull(v, NULL, 10); }
+        else if (!strcmp(a, "--send-latency-ms")) { NEED(); g_send_latency = (uint32_t)atoi(v); }
+        else if (!strcmp(a, "--send-shown")) { NEED(); g_send_shown = v; }
+        else if (!strcmp(a, "--send-drop")) { NEED(); g_send_drop = strtoull(v, NULL, 10); }
         else if (!strcmp(a, "--act-as")) { NEED(); act_as = v; }
         else if (!strcmp(a, "--bootsel-log")) { NEED(); g_bootsel_log = v; }
         else if (!strcmp(a, "-h") || !strcmp(a, "--help")) { fputs(USAGE, stdout); return 0; }
@@ -1192,9 +1330,11 @@ int main(int argc, char **argv)
         else if (!strcmp(act_as, "0.2.1"))
             pw_opt_features = PW_FEAT_SETUP | PW_FEAT_BOOTSEL | PW_FEAT_FUJI | PW_FEAT_TNFS;
         else if (!strcmp(act_as, "0.2.2") || !strcmp(act_as, "0.2.3"))
-            pw_opt_features = PW_FEATURES & ~PW_FEAT_JSON;
-        else if (strcmp(act_as, "0.2.4"))
-            die("--act-as: 0.1.0, 0.2.0, 0.2.1, 0.2.2, 0.2.3 or 0.2.4, not %s", act_as);
+            pw_opt_features = PW_FEATURES & ~(PW_FEAT_JSON | PW_FEAT_SEND);
+        else if (!strcmp(act_as, "0.2.4"))
+            pw_opt_features = PW_FEATURES & ~PW_FEAT_SEND;
+        else if (strcmp(act_as, "0.3.0"))
+            die("--act-as: 0.1.0, 0.2.0, 0.2.1, 0.2.2, 0.2.3, 0.2.4 or 0.3.0, not %s", act_as);
         if (!pw_opt_version)
             pw_opt_version = act_as;
     }

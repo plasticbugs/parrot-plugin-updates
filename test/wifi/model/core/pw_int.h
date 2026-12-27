@@ -73,6 +73,26 @@ void pw_wifi_info(uint8_t *r);
 int  pw_power_save(int on);
 int  pw_power_save_on(void);
 
+/* The page's connections, setup's or Transmit Files': the two are never on
+ * together, so they share the memory (setup.c has it). Each clears it as
+ * it starts. */
+#define PW_WEB_MEM 40448u
+extern uint64_t pw_web_mem[PW_WEB_MEM / 8];
+
+/* send.c: Transmit Files' page (PROTOCOL.md "Send") */
+void pw_send_request(uint8_t type, uint8_t tag, const uint8_t *p, uint16_t n);
+void pw_send_poll(uint32_t now);
+void pw_send_heard(uint32_t now);   /* a frame came from the cart */
+void pw_send_off(const char *why);  /* stop serving, if it is */
+int  pw_send_on(void);
+int  pw_send_moving(uint32_t now);  /* bytes of a file just went by: the LED */
+int  pw_busy_for_send(void);        /* a GET, a join or a scan runs */
+size_t pw_out_room(void);           /* the largest payload pw_send_frame() takes now */
+/* the page (page.c, made by tools/mkpage.py) */
+extern const char pw_page[];
+extern const uint32_t pw_page_len;
+extern const char pw_page_csp[];
+
 /* text.c */
 void pw_text_init(void);
 void pw_text_byte(uint8_t b);

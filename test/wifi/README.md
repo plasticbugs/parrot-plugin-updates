@@ -4,8 +4,9 @@ A plugin with `NET` (docs/features.md) talks to a Parrot Wi-Fi adapter: a
 Raspberry Pi Pico 2 W running `PARROTWIFI.UF2`, plugged into the cart's
 powered hub. `model/` is that adapter's own code (its `core/`, the same C
 the Pico runs) with a stand-in for the Pico's Wi-Fi, from the parrot-wifi
-repository (branch v024, commit c9a485e: Parrot Wi-Fi 0.2.4, protocol 2,
-with setup, FujiNet, TNFS folders, the Wi-Fi details, power save and JSON. MIT,
+repository (branch send, commit 169bfb4: Parrot Wi-Fi 0.3.0, protocol 2,
+with setup, FujiNet, TNFS folders, JSON, the Wi-Fi details, power save and
+the page for Transmit Files, whose source is in `model/page/`. MIT,
 `model/LICENSE`). The Wi-Fi networks are pretend ones. The fetches are
 real, from this computer.
 
@@ -38,12 +39,15 @@ The model's options (`parrotwifi-model --help`):
 | `--latency-ms N` | each UDP datagram coming in waits N ms more (FujiNet's UDP units and TNFS) |
 | `--loss-pct N` | each UDP datagram, in or out, is lost N times in 100 (the same ones every run) |
 | `--power-save-ms N` | while the radio's power save is on (the default), each UDP datagram coming in waits up to N ms more, as a Pico's radio dozing between beacons does. `cvnet_power_save(false)` ends the wait |
+| `--send-port N` | the page for Transmit Files on 127.0.0.1:N, while the plugin has it on |
+| `--send-rate BPS`, `--send-latency-ms N`, `--send-drop N` | a slow phone, or one whose connection breaks after every N bytes |
+| `--send-shown HOST` | the address the TV shows for the page, for pictures. The page still listens on 127.0.0.1 only |
 | `--log FILE` | a line for each frame, connection, redirect and result |
 | `--setup-port N` | setup mode's page (the phone's side) on http://127.0.0.1:N/ while setup runs. The first visit counts as a phone joining |
 | `--no-radio` | a Pico 2 with no Wi-Fi chip: HELLO says so, and SETUP, SCAN and JOIN fail |
 | `--fw-version X` | the version HELLO gives, for an "older" or "newer" adapter |
 | `--protocol1` | answer as Parrot Wi-Fi 0.1.0 did: protocol 1, no features, no setup or BOOTSEL |
-| `--act-as V` | answer as Parrot Wi-Fi V did, 0.1.0, 0.2.0 (setup only, no FujiNet or TNFS), 0.2.1 (no TNFS folders, Wi-Fi details or power save), 0.2.2 or 0.2.3 (no JSON): its features, and its version unless `--fw-version` gives one |
+| `--act-as V` | answer as Parrot Wi-Fi V did, 0.1.0, 0.2.0 (setup only, no FujiNet or TNFS), 0.2.1 (no TNFS folders, Wi-Fi details or power save) or 0.2.2: its features, and its version unless `--fw-version` gives one |
 | `--bootsel-log FILE` | BOOTSEL adds a line here, and the model hangs up (the adapter left for its bootloader) |
 
 FujiNet's network device (FUJI, `cvnet_fuji()`) and TNFS (`tnfs://` URLs,

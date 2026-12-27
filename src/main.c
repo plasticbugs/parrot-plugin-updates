@@ -57,7 +57,7 @@
 #include "ui.h"
 
 #define NAME "Online Updater"
-#define VERSION "0.3.0"                 // (CMakeLists.txt checks it against its own)
+#define VERSION "0.3.1"                 // (CMakeLists.txt checks it against its own)
 #ifndef SITE                            // (the tests point it at a copy of the site)
 #define SITE "https://plasticbugs.github.io/parrot-cart-plugins/"
 #endif

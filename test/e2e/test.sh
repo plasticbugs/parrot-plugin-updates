@@ -319,7 +319,7 @@ if wanted usbpage; then
     for s in "USB devices" "Addr VID:PID    Hub Port  Set up" "  9  05E3:0610   0    0   yes" \
              "  1  2E8A:000F   9    1   yes" "  2  0781:5583   9    2   yes" "  3  2E8A:10FF   9    3   yes" \
              "Drives: 1 set up, 0 gone" "Left alone: 1, last 0781:5583" "Adapter: answered, HELLO 1" \
-             "Its port: came 1, went 0, now 1" "Parrot Wi-Fi $pwv, protocol 2, 0x0F7B" "Pico: not an RP2350" \
+             "Its port: came 1, went 0, now 1" "Parrot Wi-Fi $pwv, protocol 2, 0x0FFB" "Pico: not an RP2350" \
              "9 Back"; do says "$s"; done
     stick_ok
     OLD="--protocol1 --fw-version 0.1.0" run usbpage-old "$WORK/cardP.img" 5000 "3000:key=9 3200:key="
@@ -371,7 +371,7 @@ if wanted route; then
     ! grep -q "Press 2 to try again" "$out/screen.txt" || fail "route: it said to press 2, not 4"
     ! awk '$1 >= 6000 && $1 < 7000' "$out/screen.txt" | grep -q "Press 4" || fail "route: \"Press 4\" stayed on after 4"
     given; kept
-    REALTIME=1 CREDS=$WORK/creds OLD="--act-as $pwv" OLD_SITE=http://127.0.0.1:9/site/ run route-new "$WORK/cardP.img" 8000 ""
+    REALTIME=1 CREDS=$WORK/creds OLD="--fw-version $pwv" OLD_SITE=http://127.0.0.1:9/site/ run route-new "$WORK/cardP.img" 8000 ""
     for s in "We couldn't get the list. Couldn't reach" "Press 2 to try again."; do says "$s"; done
     ! grep -q "Press 4" "$out/screen.txt" || fail "route-new: it said to press 4 to an adapter on $pwv"
 fi

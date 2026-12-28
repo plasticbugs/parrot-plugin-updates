@@ -129,3 +129,12 @@ Changed, each marked `cvcart`:
 - `src/portable/raspberrypi/rp2040/hcd_rp2040.c`: `CFG_TUH_RP2_IRQ_HOOK`,
   if the configuration defines it, sees each interrupt's status before it is
   handled (Pad Test counts the errors with it). Nothing otherwise.
+
+## Our own patch: the CDC host's reads
+
+`src/class/cdc/cdc_host.c` opens the port with reads of one packet (64
+bytes), whatever `CFG_TUH_CDC_RX_EPSIZE` says. `cvusb.c` runs the host's task
+once a millisecond, so the Parrot Wi-Fi adapter was read at 64,000 bytes a
+second at most (63 KB/s measured with Live TV, 2026-12-27; a Mac reads the
+same adapter at 356 KB/s). The read side is opened with
+`CFG_TUH_CDC_RX_EPSIZE` (512) instead. A short packet still ends a read.

@@ -102,7 +102,7 @@ if wanted wifi || wanted install; then
     for s in "Set up your Wi-Fi" "With your phone:" "Pick yours with the stick" "Type the password for ParrotNet." "parrot123_" "Joined ParrotNet." \
              "We found 16 plugins on your SD card." "8 updates" \
              "item Firmware|[x] Cart firmware            1.20 > 1.21|Your cart has firmware 1.20. The newest is 1.21." \
-             "|[x] Online Updater         0.3.3 > 0.3.4|New: Faster card checks, and the Wi-Fi list sorted." \
+             "|[x] Online Updater         0.3.4 > 0.3.5|New: Faster card checks, and the Wi-Fi list sorted." \
              "item On the card twice|    Atari 7800" "item Newer than ours|    PSG Tracker" \
              "item From other places|    NES Info" "|PLUGINS/Test builds/MINE.CVP is a test build or from another place." \
              "item Can't be read|    BADID.CVP" "PLUGINS/ARCADE/DKONG.CVP: The file is cut short." \
@@ -119,7 +119,7 @@ if wanted install; then
     says "7 done, 1 didn't work. The new updater"; says "starts next time."
     grep -q "NES.CVP cut at" "$WORK/server.log" && grep -q "GET /objects/.*parrot-plugin-nes.* sent" "$WORK/server.log" ||
         fail "install: NES didn't come from GitHub after the cut"
-    check "$out/card.img" "$WORK" clean fw parrotcart.updates=0.3.4 parrotcart.mastersystem=0.3.1 parrotcart.nes=0.6.0 \
+    check "$out/card.img" "$WORK" clean fw parrotcart.updates=0.3.5 parrotcart.mastersystem=0.3.1 parrotcart.nes=0.6.0 \
         parrotcart.lua=0.1.10 parrotcart.mappy=0.1.9 parrotcart.zaxxon=0.1.2 "parrotcart.pce=file:$A/SYSTEMS/PCE.CVP" \
         "parrotcart.dlair=file:$A/ARCADE/DLAIR.CVP" "test.mine=file:$A/Test builds/MINE.CVP" \
         has:/PLUGINS/UPDATES.CVP
@@ -174,7 +174,7 @@ if wanted online; then
     while [ $i -lt "$k" ]; do s="$s $t:joy=down $((t + 100)):joy="; t=$((t + 300)); i=$((i + 1)); done
     CREDS=$WORK/creds run online "$WORK/cardO.img" 100000 "$s $t:joy=fire $((t + 100)):joy= $((t + 1000)):key=# $((t + 1200)):key="
     says "The new updater starts next time."
-    check "$out/card.img" "$WORK" clean parrotcart.updates=0.3.4 test.tiny=0.1.1 test.lobby=0.1.0 \
+    check "$out/card.img" "$WORK" clean parrotcart.updates=0.3.5 test.tiny=0.1.1 test.lobby=0.1.0 \
         has:/PLUGINS/UPDATES.CVP has:/PLUGINS/MINE/TINY.CVP nofile:/PLUGINS/TINY.CVP has:/PLUGINS/LOBBY.CVP
 fi
 
@@ -421,7 +421,7 @@ if wanted sim; then
         CREDS=$WORK/sim/wifi/creds sh "$here/sim.sh" install "$WORK/cardA.img" 120000 "15000:key=# 15200:key="
         [ "$(cat "$out/rc")" = 0 ] || { tail -5 "$out/err.txt"; fail "sim-install: the run failed"; }
         says "7 done, 1 didn't work."
-        check "$out/card.img" "$WORK" clean fw parrotcart.updates=0.3.4 parrotcart.mastersystem=0.3.1 parrotcart.nes=0.6.0 \
+        check "$out/card.img" "$WORK" clean fw parrotcart.updates=0.3.5 parrotcart.mastersystem=0.3.1 parrotcart.nes=0.6.0 \
             parrotcart.lua=0.1.10 parrotcart.mappy=0.1.9 parrotcart.zaxxon=0.1.2 "parrotcart.pce=file:$A/SYSTEMS/PCE.CVP"
         rm -f "$WORK/sim/wifi/card.img" "$out/card.img"
     fi

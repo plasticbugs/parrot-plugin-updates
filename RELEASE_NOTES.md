@@ -8,4 +8,4 @@ Changes since 0.3.2:
 
 The README, THIRD-PARTY.md and pico/NOTICES.txt have the credits and licenses.
 
-Source: https://github.com/plasticbugs/parrot-plugin-updates/tree/v0.3.3
+Source: https://github.com/plasticbugs/parrot-plugin-updates/tree/v0.3.4

@@ -1,10 +1,9 @@
-The Wi-Fi adapter's new firmware, for printing from Macintosh 128K.
+Faster reading from the Wi-Fi adapter.
 
-Changes since 0.3.2:
+Changes since 0.3.3:
 
-- Parrot Wi-Fi 0.5.0 is inside. With it, Macintosh 128K 0.2.0 prints on an AirPrint printer on your network.
-- If your adapter has older firmware, Home offers the update. The adapter keeps your Wi-Fi network.
-- Everything else is the same as in 0.3.2.
+- The cart now reads the Wi-Fi adapter about three times as fast. How much quicker a download is also depends on your network and your SD card.
+- The adapter's firmware is the same, Parrot Wi-Fi 0.5.0, so there's nothing to update on the Pico.
 
 The README, THIRD-PARTY.md and pico/NOTICES.txt have the credits and licenses.
 
